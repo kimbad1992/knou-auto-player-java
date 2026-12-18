@@ -1,8 +1,19 @@
 package org.knouauto;
 
-import com.formdev.flatlaf.FlatLightLaf;
+import com.formdev.flatlaf.ui.FlatUIUtils;
 import org.knouauto.logger.ColorLogger;
+import org.knouauto.login.LoginFailedException;
 import org.knouauto.settings.AutoLoginStore;
+import org.knouauto.ui.AppIcon;
+import org.knouauto.ui.Card;
+import org.knouauto.ui.FadeScrollPane;
+import org.knouauto.ui.FadingPages;
+import org.knouauto.ui.GlassPanel;
+import org.knouauto.ui.GlyphIcon;
+import org.knouauto.ui.RunBar;
+import org.knouauto.ui.SegmentedControl;
+import org.knouauto.ui.Theme;
+import org.knouauto.ui.ToggleSwitch;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -24,7 +35,18 @@ import java.util.prefs.Preferences;
 public class GUI extends JFrame implements ColorLogger.StatusListener {
 
     private static final String APP_NAME = "KNOU Auto Player";
+    // 아래 판의 두 줄: 지금 상태와 그에 딸린 안내
     private static final String STATUS_IDLE = "대기 중";
+    private static final String DETAIL_NEED_ACCOUNT = "아이디와 비밀번호를 입력해 주세요";
+    private static final String DETAIL_READY = "시작할 준비가 되었습니다";
+    private static final String STATUS_REJECTED = "로그인하지 못했습니다";
+    private static final String DETAIL_REJECTED = "아이디와 비밀번호를 확인해 주세요";
+    private static final String START_TEXT = "수강 시작";
+    private static final String STOP_TEXT = "수강 중지";
+
+    // 화면 두 가지: 설정(계정·수강 방식)과 기록
+    private static final String PAGE_SETTINGS = "settings";
+    private static final String PAGE_LOG = "log";
 
     // 마지막 창 크기·위치
     private static final String KEY_WINDOW_X = "windowX";
@@ -32,10 +54,12 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     private static final String KEY_WINDOW_WIDTH = "windowWidth";
     private static final String KEY_WINDOW_HEIGHT = "windowHeight";
 
-    // 8px 그리드
-    private static final int MARGIN = 16;
-    private static final int SECTION_GAP = 20;
-    private static final int LOG_PREFERRED_HEIGHT = 240;
+    private static final int MARGIN = 20;
+    private static final int SECTION_GAP = 16;
+    private static final int HEADING_GAP = 7;
+    private static final int DEFAULT_WIDTH = 500;
+    // 이보다 낮게 줄이면 설정 화면이 스크롤된다
+    private static final int MINIMUM_HEIGHT = 520;
     private static final int LOG_MINIMUM_HEIGHT = 120;
     private static final int EXIT_WAIT_MILLIS = 15_000;
 
@@ -46,9 +70,15 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     private JCheckBox overLimitCheckBox;
     private JCheckBox autoLoginCheckBox;
     private JCheckBox skipLecturePopupCheckBox;
+    private SegmentedControl pageChoice;
+    private JButton optionSummary;
+    private FadingPages pages;
+    private GlassPanel dock;
     private JTextPane logTextPane;
     private JLabel statusLabel;
-    private JProgressBar progressBar;
+    private JLabel detailLabel;
+    private JLabel percentLabel;
+    private RunBar progressBar;
     private JButton startButton;
 
     private final ColorLogger log;
@@ -59,6 +89,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     // 저장된 자동 로그인 정보로 시작된 경우 true (사용자가 직접 누르면 false)
     private boolean startedByAutoLogin = false;
     private boolean running = false;
+    // 사이트가 아이디/비밀번호를 거부했다: 정리가 끝나면 설정 화면에서 알리고, 고치거나 다시 시작할 때까지 유지한다
+    private boolean loginRejected = false;
     // 창 닫기에서 "중지하고 종료"를 고른 경우: 정리가 끝나면 종료
     private boolean exitAfterStop = false;
 
@@ -66,6 +98,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         setTitle(APP_NAME);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         loadIcon();
+        Theme.styleWindow(this, getRootPane());
 
         setContentPane(buildContent());
 
@@ -79,7 +112,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
         pack();
         Dimension packed = getSize();
-        setMinimumSize(new Dimension(packed.width, packed.height - (LOG_PREFERRED_HEIGHT - LOG_MINIMUM_HEIGHT)));
+        // 낮게 줄이면 설정 화면에 스크롤 막대가 생기므로 그만큼의 너비를 남겨 둔다
+        setMinimumSize(new Dimension(packed.width + UIManager.getInt("ScrollBar.width"),
+                Math.min(packed.height, MINIMUM_HEIGHT)));
         restoreWindowBounds(packed);
 
         updateStartButtonState();
@@ -102,183 +137,344 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
     // ---------------------------------------------------------------- 레이아웃
 
+    // 머리글, 화면, 떠 있는 판을 차례로 놓는다.
+    // 좌우 여백은 각자 갖는다. (떠 있는 판은 그림자가 그려질 자리까지 제 여백으로 갖는다)
     private JPanel buildContent() {
-        JPanel content = new JPanel(new BorderLayout(0, SECTION_GAP));
-        content.setBorder(BorderFactory.createEmptyBorder(MARGIN, MARGIN, MARGIN, MARGIN));
-        content.add(buildTopPanel(), BorderLayout.NORTH);
-        content.add(buildLogPanel(), BorderLayout.CENTER);
-        content.add(buildBottomPanel(), BorderLayout.SOUTH);
+        JPanel content = new JPanel(new BorderLayout(0, SECTION_GAP - GlassPanel.MARGIN_TOP));
+        content.setBorder(BorderFactory.createEmptyBorder(MARGIN - 8, 0, 0, 0));
+        content.add(buildHeader(), BorderLayout.NORTH);
+        content.add(buildPages(), BorderLayout.CENTER);
+        content.add(buildDock(), BorderLayout.SOUTH);
         return content;
     }
 
-    // 아이디/비밀번호 폼 + 옵션 두 묶음(두 열)
-    private JPanel buildTopPanel() {
-        userIdField = new JTextField(20);
-        passwordField = new JPasswordField(20);
+    // 앱 아이콘 + 큰 제목, 오른쪽에 화면 고르기 (창의 제목 표시줄에는 제목을 따로 쓰지 않는다)
+    private JComponent buildHeader() {
+        JLabel title = Theme.title(APP_NAME, 22f);
+        Icon icon = AppIcon.ofHeight(30);
+        if (icon != null) {
+            title.setIcon(icon);
+            title.setIconTextGap(10);
+        }
 
-        headlessCheckBox = new JCheckBox("브라우저 창 숨기기");
-        headlessCheckBox.setToolTipText("Chrome 창을 띄우지 않고 백그라운드에서 실행합니다.");
-        muteAudioCheckBox = new JCheckBox("음소거");
-        overLimitCheckBox = new JCheckBox("한도 도달 시 다음 과목으로");
-        overLimitCheckBox.setToolTipText("일일 수강 한도에 도달하면 다음 과목으로 넘어갑니다.");
-        autoLoginCheckBox = new JCheckBox("자동 로그인");
-        autoLoginCheckBox.setToolTipText("로그인에 성공하면 아이디/비밀번호를 저장하고, 다음 실행 시 자동으로 시작합니다.");
-        skipLecturePopupCheckBox = new JCheckBox("이전 선택으로 바로 시작");
-        skipLecturePopupCheckBox.setToolTipText("이전에 선택한 과목이 저장되어 있으면 과목 선택 창 없이 바로 시작합니다.");
+        // 매번 보는 기록이 앞, 가끔 바꾸는 설정이 뒤
+        pageChoice = new SegmentedControl("기록", "설정");
+        pageChoice.setSelectedIndex(1);
+        pageChoice.addChangeListener(() -> showPage(pageChoice.getSelectedIndex() == 0 ? PAGE_LOG : PAGE_SETTINGS));
+        // 늘어나지 않고 제 크기대로, 세로 가운데에
+        JPanel choice = Theme.clear(new JPanel(new GridBagLayout()));
+        choice.add(pageChoice);
 
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridy = 0;
-        c.gridx = 0;
-        c.anchor = GridBagConstraints.EAST;
-        c.insets = new Insets(0, 0, 8, 10);
-        form.add(new JLabel("아이디"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(0, 0, 8, 0);
-        form.add(userIdField, c);
-
-        c.gridy = 1;
-        c.gridx = 0;
-        c.weightx = 0;
-        c.fill = GridBagConstraints.NONE;
-        c.insets = new Insets(0, 0, 0, 10);
-        form.add(new JLabel("비밀번호"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(0, 0, 0, 0);
-        form.add(passwordField, c);
-
-        JPanel options = new JPanel(new GridLayout(1, 2, 24, 0));
-        options.add(optionGroup("실행 방식", headlessCheckBox, muteAudioCheckBox));
-        options.add(optionGroup("동작", overLimitCheckBox, autoLoginCheckBox, skipLecturePopupCheckBox));
-
-        JPanel top = new JPanel();
-        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-        form.setAlignmentX(LEFT_ALIGNMENT);
-        options.setAlignmentX(LEFT_ALIGNMENT);
-        top.add(form);
-        top.add(Box.createVerticalStrut(SECTION_GAP));
-        top.add(options);
-        return top;
+        JPanel header = Theme.clear(new JPanel(new BorderLayout(12, 0)));
+        header.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, GlassPanel.MARGIN_TOP, MARGIN));
+        header.add(title, BorderLayout.CENTER);
+        header.add(choice, BorderLayout.EAST);
+        return header;
     }
 
-    // 세미볼드 제목 아래 체크박스를 세로로
-    private JPanel optionGroup(String title, JCheckBox... boxes) {
-        JPanel group = new JPanel();
-        group.setLayout(new BoxLayout(group, BoxLayout.Y_AXIS));
+    private JComponent buildPages() {
+        pages = new FadingPages();
+        pages.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, 0, MARGIN));
+        pages.add(buildSettingsPage(), PAGE_SETTINGS);
+        pages.add(buildLogPage(), PAGE_LOG);
+        pages.show(PAGE_SETTINGS);
+        return pages;
+    }
 
-        JLabel heading = sectionLabel(title);
-        heading.setAlignmentX(LEFT_ALIGNMENT);
-        group.add(heading);
-        group.add(Box.createVerticalStrut(6));
-        for (int i = 0; i < boxes.length; i++) {
-            if (i > 0) {
-                group.add(Box.createVerticalStrut(2));
-            }
-            boxes[i].setAlignmentX(LEFT_ALIGNMENT);
-            group.add(boxes[i]);
+    // 계정 카드 + 수강 방식 카드. 창이 낮으면 이 부분만 스크롤된다.
+    private JComponent buildSettingsPage() {
+        userIdField = new JTextField(18);
+        passwordField = new JPasswordField(18);
+        Theme.styleField(userIdField);
+        Theme.styleField(passwordField);
+
+        headlessCheckBox = new ToggleSwitch();
+        muteAudioCheckBox = new ToggleSwitch();
+        overLimitCheckBox = new ToggleSwitch();
+        autoLoginCheckBox = new ToggleSwitch();
+        skipLecturePopupCheckBox = new ToggleSwitch();
+        // 처음에는 가장 흔히 쓰는 방식을 켜 둔다. (저장된 설정이 있으면 그 값으로 바뀐다)
+        headlessCheckBox.setSelected(true);
+        muteAudioCheckBox.setSelected(true);
+        overLimitCheckBox.setSelected(true);
+
+        Card account = new Card();
+        account.addRow(Card.fieldRow("아이디", userIdField));
+        account.addRow(Card.fieldRow("비밀번호", passwordField));
+        account.addRow(Card.switchRow("자동 로그인",
+                "로그인에 성공하면 저장하고, 다음부터는 바로 시작합니다.", autoLoginCheckBox));
+
+        Card options = new Card();
+        options.addRow(Card.switchRow("브라우저 창 숨기기",
+                "Chrome 창을 띄우지 않고 뒤에서 수강합니다.", headlessCheckBox));
+        options.addRow(Card.switchRow("음소거",
+                "강의 소리를 끕니다.", muteAudioCheckBox));
+        options.addRow(Card.switchRow("한도 도달 시 다음 과목으로",
+                "하루 수강 한도에 도달하면 다음 과목으로 넘어갑니다.", overLimitCheckBox));
+        options.addRow(Card.switchRow("이전 선택으로 바로 시작",
+                "과목 선택 창 없이 지난번에 고른 과목으로 시작합니다.", skipLecturePopupCheckBox));
+
+        JPanel body = Theme.clear(new ScrollBody());
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        addStacked(body, section("계정", account), SECTION_GAP);
+        addStacked(body, section("수강 방식", options), 0);
+
+        return new FadeScrollPane(body);
+    }
+
+    private void addStacked(JPanel panel, JComponent child, int gapBelow) {
+        child.setAlignmentX(LEFT_ALIGNMENT);
+        panel.add(child);
+        if (gapBelow > 0) {
+            panel.add(Box.createVerticalStrut(gapBelow));
         }
-        group.add(Box.createVerticalGlue());
-        return group;
+    }
+
+    // 작은 제목 아래에 카드
+    private JPanel section(String title, JComponent body) {
+        JPanel panel = Theme.clear(new JPanel(new BorderLayout(0, HEADING_GAP)));
+        panel.add(sectionLabel(title), BorderLayout.NORTH);
+        panel.add(body, BorderLayout.CENTER);
+        return panel;
     }
 
     private JLabel sectionLabel(String text) {
-        JLabel label = new JLabel(text);
-        label.putClientProperty("FlatLaf.styleClass", "semibold");
+        JLabel label = Theme.heading(text);
+        label.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
         return label;
     }
 
-    private JLabel secondaryLabel(String text) {
-        JLabel label = new JLabel(text);
-        Color secondary = UIManager.getColor("Label.disabledForeground");
-        if (secondary != null) {
-            label.setForeground(secondary);
-        }
-        return label;
-    }
-
-    // 로그 제목 줄(복사·저장·지우기) + 로그 영역
-    private JPanel buildLogPanel() {
-        logTextPane = new JTextPane();
+    // 기록 제목 줄(복사·저장·지우기) + 기록 카드
+    private JComponent buildLogPage() {
+        logTextPane = new LogPane();
         logTextPane.setEditable(false);
         logTextPane.setMargin(new Insets(8, 10, 8, 10));
-        // 읽기 전용이어도 입력란처럼 흰 배경을 유지
-        Color textBackground = UIManager.getColor("TextPane.background");
-        if (textBackground != null) {
-            logTextPane.setBackground(new Color(textBackground.getRGB()));
-        }
+        // 바탕은 카드의 면이 그대로 보이게 한다
+        logTextPane.setOpaque(false);
         JScrollPane scrollPane = new JScrollPane(logTextPane);
-        scrollPane.setPreferredSize(new Dimension(0, LOG_PREFERRED_HEIGHT));
+        Theme.plainScroll(scrollPane);
+        // 창 높이는 설정 화면이 정하고, 기록은 남는 높이를 모두 쓴다
+        scrollPane.setPreferredSize(new Dimension(0, LOG_MINIMUM_HEIGHT));
         scrollPane.setMinimumSize(new Dimension(0, LOG_MINIMUM_HEIGHT));
 
-        JButton copyButton = toolButton("복사", "로그를 클립보드에 복사");
-        JButton saveButton = toolButton("저장", "로그를 파일로 저장");
-        JButton clearButton = toolButton("지우기", "로그 비우기");
+        JButton copyButton = toolButton("복사", "기록을 클립보드에 복사");
+        JButton saveButton = toolButton("저장", "기록을 파일로 저장");
+        JButton clearButton = toolButton("지우기", "기록 비우기");
         copyButton.addActionListener(e -> copyLog());
         saveButton.addActionListener(e -> saveLog());
         clearButton.addActionListener(e -> log.clear());
 
         Box header = Box.createHorizontalBox();
-        header.add(sectionLabel("로그"));
+        header.add(sectionLabel("수강 기록"));
         header.add(Box.createHorizontalGlue());
         header.add(copyButton);
-        header.add(Box.createHorizontalStrut(4));
+        header.add(Box.createHorizontalStrut(2));
         header.add(saveButton);
-        header.add(Box.createHorizontalStrut(4));
+        header.add(Box.createHorizontalStrut(2));
         header.add(clearButton);
 
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        // 지금 켜진 수강 방식을 한 줄로. 누르면 설정 화면으로 간다
+        optionSummary = toolButton("", "설정 화면에서 바꾸기");
+        optionSummary.setFocusable(true);
+        optionSummary.setFont(Theme.font(12.5f));
+        optionSummary.setHorizontalAlignment(SwingConstants.LEADING);
+        optionSummary.setMargin(new Insets(3, 4, 3, 6));
+        optionSummary.addActionListener(e -> showPage(PAGE_SETTINGS));
+        // 글이 길면 창을 밀어내지 않고 말줄임표로 줄어든다
+        optionSummary.setMinimumSize(new Dimension(0, optionSummary.getPreferredSize().height));
+
+        JPanel card = Theme.clear(new JPanel(new BorderLayout(0, 4)));
+        card.add(Card.wrapping(scrollPane), BorderLayout.CENTER);
+        card.add(optionSummary, BorderLayout.SOUTH);
+
+        JPanel panel = Theme.clear(new JPanel(new BorderLayout(0, HEADING_GAP - 4)));
         panel.add(header, BorderLayout.NORTH);
-        panel.add(scrollPane, BorderLayout.CENTER);
+        panel.add(card, BorderLayout.CENTER);
         return panel;
     }
 
+    // 테두리 없는 작은 글자 버튼
     private JButton toolButton(String text, String tooltip) {
         JButton button = new JButton(text);
         button.setToolTipText(tooltip);
         button.setFocusable(false);
         button.putClientProperty("JButton.buttonType", "toolBarButton");
-        Color secondary = UIManager.getColor("Label.disabledForeground");
-        if (secondary != null) {
-            button.setForeground(secondary);
-        }
+        button.putClientProperty("JComponent.minimumWidth", 0);
+        button.setMargin(new Insets(4, 8, 4, 8));
+        button.setFont(Theme.font(13f));
+        button.setForeground(Theme.MUTED);
         return button;
     }
 
-    // 상태 텍스트 + 가는 진행 바, 오른쪽에 시작/중지 버튼
-    private JPanel buildBottomPanel() {
-        statusLabel = secondaryLabel(STATUS_IDLE);
-        progressBar = new JProgressBar(0, 100);
-        startButton = new JButton("시작");
-        startButton.putClientProperty("JComponent.minimumWidth", 96);
+    // 아래에 떠 있는 판: 지금 상태와 그에 딸린 안내(재생 중에는 시간과 진행률), 진행 막대, 오른쪽에 시작/중지 버튼
+    private JPanel buildDock() {
+        statusLabel = new JLabel(STATUS_IDLE);
+        statusLabel.setFont(Theme.semibold(13.5f));
+        statusLabel.setForeground(Theme.INK);
+        detailLabel = Theme.muted(DETAIL_NEED_ACCOUNT);
+        percentLabel = new JLabel("");
+        percentLabel.setFont(Theme.semibold(12.5f));
+        percentLabel.setForeground(Theme.INK_2);
+        // 글이 길면 창을 밀어내지 않고 말줄임표로 줄어들게 한다
+        statusLabel.setMinimumSize(new Dimension(0, statusLabel.getPreferredSize().height));
+        detailLabel.setMinimumSize(new Dimension(0, detailLabel.getPreferredSize().height));
+        progressBar = new RunBar();
+        startButton = new JButton(START_TEXT, GlyphIcon.PLAY);
+        startButton.setIconTextGap(8);
+        startButton.setMargin(new Insets(10, 18, 10, 20));
+        Theme.fadeWhenDisabled(startButton, true);
 
-        JPanel bottom = new JPanel(new GridBagLayout());
+        dock = new GlassPanel(new GridBagLayout(), new Insets(13, 22, 15, 14));
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = 0;
+        c.gridwidth = 2;
         c.weightx = 1;
-        c.anchor = GridBagConstraints.SOUTHWEST;
+        c.anchor = GridBagConstraints.LINE_START;
         c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(0, 0, 8, 0);
-        bottom.add(statusLabel, c);
+        dock.add(statusLabel, c);
 
         c.gridy = 1;
-        c.anchor = GridBagConstraints.NORTHWEST;
-        c.insets = new Insets(0, 0, 0, 0);
-        bottom.add(progressBar, c);
+        c.gridwidth = 1;
+        c.insets = new Insets(2, 0, 0, 0);
+        dock.add(detailLabel, c);
 
         c.gridx = 1;
-        c.gridy = 0;
-        c.gridheight = 2;
         c.weightx = 0;
         c.fill = GridBagConstraints.NONE;
-        c.anchor = GridBagConstraints.EAST;
-        c.insets = new Insets(0, 24, 0, 0);
-        bottom.add(startButton, c);
-        return bottom;
+        c.anchor = GridBagConstraints.LINE_END;
+        c.insets = new Insets(2, 10, 0, 0);
+        dock.add(percentLabel, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.LINE_START;
+        c.insets = new Insets(8, 0, 0, 0);
+        dock.add(progressBar, c);
+
+        c.gridx = 2;
+        c.gridy = 0;
+        c.gridwidth = 1;
+        c.gridheight = 3;
+        c.weightx = 0;
+        c.fill = GridBagConstraints.NONE;
+        c.anchor = GridBagConstraints.CENTER;
+        c.insets = new Insets(0, 16, 0, 0);
+        dock.add(startButton, c);
+        return dock;
+    }
+
+    // 기록 화면 아래의 한 줄: 켜 둔 수강 방식
+    private void updateOptionSummary() {
+        optionSummary.setText(optionSummaryText() + "  ›");
+    }
+
+    private String optionSummaryText() {
+        List<String> on = new java.util.ArrayList<>();
+        if (headlessCheckBox.isSelected()) {
+            on.add("브라우저 창 숨김");
+        }
+        if (muteAudioCheckBox.isSelected()) {
+            on.add("음소거");
+        }
+        if (overLimitCheckBox.isSelected()) {
+            on.add("한도 도달 시 다음 과목으로");
+        }
+        if (skipLecturePopupCheckBox.isSelected()) {
+            on.add("이전 선택으로 바로 시작");
+        }
+        return on.isEmpty() ? "켜 둔 수강 방식 없음" : String.join(" · ", on);
+    }
+
+    private void showPage(String name) {
+        pages.show(name);
+        pageChoice.setSelectedIndex(PAGE_LOG.equals(name) ? 0 : 1);
+    }
+
+    // 스크롤 영역 안에서 너비는 창에 맞추고 높이만 넘치면 스크롤되는 패널
+    private static final class ScrollBody extends JPanel implements Scrollable {
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+            return Math.max(16, visible.height - 16);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
+    }
+
+    // 기록이 비어 있는 동안 가운데에 안내를 보여 주는 기록 칸
+    private static final class LogPane extends JTextPane {
+        private static final String EMPTY_TITLE = "아직 기록이 없습니다";
+        private static final String EMPTY_DETAIL = "수강을 시작하면 진행 상황이 여기에 남습니다.";
+
+        LogPane() {
+            // 첫 줄이 들어오거나 모두 지워질 때 안내가 남거나 빠지지 않게 전체를 다시 그린다
+            getDocument().addDocumentListener(new DocumentListener() {
+                @Override
+                public void insertUpdate(DocumentEvent e) {
+                    repaint();
+                }
+
+                @Override
+                public void removeUpdate(DocumentEvent e) {
+                    repaint();
+                }
+
+                @Override
+                public void changedUpdate(DocumentEvent e) {
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (getDocument().getLength() > 0) {
+                return;
+            }
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                FlatUIUtils.setRenderingHints(g2);
+                Font titleFont = Theme.font(13.5f);
+                Font detailFont = Theme.font(12.5f);
+                FontMetrics titleMetrics = g2.getFontMetrics(titleFont);
+                FontMetrics detailMetrics = g2.getFontMetrics(detailFont);
+                int gap = 5;
+                int y = (getHeight() - titleMetrics.getHeight() - gap - detailMetrics.getHeight()) / 2;
+
+                g2.setFont(titleFont);
+                g2.setColor(Theme.INK_2);
+                FlatUIUtils.drawString(this, g2, EMPTY_TITLE,
+                        (getWidth() - titleMetrics.stringWidth(EMPTY_TITLE)) / 2, y + titleMetrics.getAscent());
+                y += titleMetrics.getHeight() + gap;
+                g2.setFont(detailFont);
+                g2.setColor(Theme.MUTED);
+                FlatUIUtils.drawString(this, g2, EMPTY_DETAIL,
+                        (getWidth() - detailMetrics.stringWidth(EMPTY_DETAIL)) / 2, y + detailMetrics.getAscent());
+            } finally {
+                g2.dispose();
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 동작
@@ -294,20 +490,26 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
             }
         });
 
+        for (JCheckBox option : List.of(headlessCheckBox, muteAudioCheckBox, overLimitCheckBox,
+                skipLecturePopupCheckBox)) {
+            option.addItemListener(e -> updateOptionSummary());
+        }
+        updateOptionSummary();
+
         DocumentListener inputWatcher = new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                updateStartButtonState();
+                onAccountEdited();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                updateStartButtonState();
+                onAccountEdited();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                updateStartButtonState();
+                onAccountEdited();
             }
         };
         userIdField.getDocument().addDocumentListener(inputWatcher);
@@ -359,16 +561,26 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         AutoLoginStore.Settings settings = new AutoLoginStore.Settings(
                 userId, enableHeadless, muteAudio, overLimit, skipLecturePopup);
         autoPlayer.setLoginSuccessCallback(() -> saveAutoLogin(settings, userPassword));
-        // 저장된 정보로 시작했는데 로그인이 실패하면 자동 로그인을 해제 (직접 입력한 경우는 유지)
-        autoPlayer.setLoginFailureCallback(() -> {
+        // 사이트가 아이디/비밀번호를 거부하면 설정 화면에서 알리고, 저장된 정보로 시작한 경우에는 자동 로그인을 해제한다.
+        // 추가 인증을 취소했거나 사이트 응답이 없었던 경우는 저장된 정보를 그대로 둔다.
+        autoPlayer.setLoginFailureCallback(reason -> {
+            if (reason != LoginFailedException.Reason.REJECTED) {
+                return;
+            }
+            loginRejected = true;
             if (autoLoginStart) {
                 disableAutoLoginAfterFailure();
             }
         });
         autoPlayer.setLectureSelectionCallback(this::saveSelectedLectures);
 
+        clearAccountError();
         setRunning(true);
         showBusy("시작하는 중");
+        // 시작하면 진행 상황이 쌓이는 기록 화면을 보여 준다
+        showPage(PAGE_LOG);
+        // 창이 숨겨져 있어도 어떤 방식으로 돌아가는지 알 수 있게 기록 첫 줄에 남긴다
+        log.info("수강 방식: " + optionSummaryText());
         autoPlayer.start(userId, userPassword, enableHeadless, muteAudio, overLimit,
                 skipLecturePopup, autoLoginStore.loadSelectedLectures());
     }
@@ -382,38 +594,84 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     // AutoPlayer 작업이 끝나면(정상 종료·중지·오류) 호출
     private void onStopped() {
         setRunning(false);
-        statusLabel.setText(STATUS_IDLE);
-        statusLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         progressBar.setIndeterminate(false);
         progressBar.setValue(0);
         updateStartButtonState();
         if (exitAfterStop) {
             exitNow();
+            return;
+        }
+        if (loginRejected) {
+            showAccountError();
         }
     }
 
     private void setRunning(boolean running) {
         this.running = running;
-        startButton.setText(running ? "중지" : "시작");
-        // 실행 중에는 Enter로 중지되지 않도록 기본 버튼 해제
+        startButton.setText(running ? STOP_TEXT : START_TEXT);
+        startButton.setIcon(running ? GlyphIcon.STOP : GlyphIcon.PLAY);
+        // 돌아가는 동안에만 아래 판 밑으로 색이 번진다
+        dock.setLit(running);
+        // 실행 중에는 Enter로 중지되지 않도록 기본 버튼 해제 (중지 버튼은 회색으로 보인다)
         getRootPane().setDefaultButton(running ? null : startButton);
+        Theme.fadeWhenDisabled(startButton, !running);
         // 실행 중에는 시작 시점의 아이디/비밀번호가 쓰이므로 입력란만 잠근다
         userIdField.setEnabled(!running);
         passwordField.setEnabled(!running);
     }
 
-    // 아이디/비밀번호가 비어 있으면 시작 불가. 실행 중에는 중지 버튼으로 항상 활성.
+    private void onAccountEdited() {
+        clearAccountError();
+        updateStartButtonState();
+    }
+
+    // 아이디/비밀번호가 비어 있으면 시작 불가. 무엇이 필요한지는 아래 판에 적는다. 실행 중에는 중지 버튼으로 항상 활성.
     private void updateStartButtonState() {
         if (running) {
             return;
         }
         boolean filled = !userIdField.getText().trim().isEmpty() && passwordField.getPassword().length > 0;
         startButton.setEnabled(filled);
+        if (loginRejected) {
+            statusLabel.setForeground(Theme.BAD);
+            statusLabel.setText(STATUS_REJECTED);
+            detailLabel.setText(DETAIL_REJECTED);
+        } else {
+            statusLabel.setForeground(Theme.INK);
+            statusLabel.setText(STATUS_IDLE);
+            detailLabel.setText(filled ? DETAIL_READY : DETAIL_NEED_ACCOUNT);
+        }
+        percentLabel.setText("");
     }
 
+    // 로그인이 거부된 경우: 설정 화면으로 돌아가 입력란을 붉게 표시하고 비밀번호부터 고칠 수 있게 한다
+    private void showAccountError() {
+        loginRejected = true;
+        userIdField.putClientProperty("JComponent.outline", "error");
+        passwordField.putClientProperty("JComponent.outline", "error");
+        updateStartButtonState();
+        showPage(PAGE_SETTINGS);
+        passwordField.requestFocusInWindow();
+        passwordField.selectAll();
+    }
+
+    private void clearAccountError() {
+        if (!loginRejected) {
+            return;
+        }
+        loginRejected = false;
+        userIdField.putClientProperty("JComponent.outline", null);
+        passwordField.putClientProperty("JComponent.outline", null);
+    }
+
+    // 하는 일을 윗줄에, 대상이 있으면("재생 준비 중 · 7강") 아랫줄에 적는다
     private void showBusy(String text) {
-        statusLabel.setForeground(UIManager.getColor("Label.foreground"));
-        statusLabel.setText(text);
+        int split = text.indexOf(" · ");
+        statusLabel.setForeground(Theme.INK);
+        statusLabel.setText(split < 0 ? text : text.substring(0, split));
+        // 빈 줄이어도 높이는 유지한다
+        detailLabel.setText(split < 0 ? " " : text.substring(split + 3));
+        percentLabel.setText("");
         progressBar.setIndeterminate(true);
     }
 
@@ -431,8 +689,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
             return;
         }
         int value = (int) Math.max(0, Math.min(100, Math.round(percent)));
-        statusLabel.setForeground(UIManager.getColor("Label.foreground"));
-        statusLabel.setText(title.replace(" :: ", " · ") + " · " + value + "% · " + elapsedTime + " / " + totalTime);
+        statusLabel.setForeground(Theme.INK);
+        statusLabel.setText(title.replace(" :: ", " · "));
+        detailLabel.setText(elapsedTime + " / " + totalTime);
+        percentLabel.setText(value + "%");
         progressBar.setIndeterminate(false);
         progressBar.setValue(value);
     }
@@ -474,8 +734,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
         Dimension minimum = getMinimumSize();
         if (width < minimum.width || height < minimum.height) {
-            setSize(Math.max(packed.width, 560), packed.height);
+            setSize(Math.max(packed.width, DEFAULT_WIDTH), packed.height);
             setLocationRelativeTo(null);
+            fitToScreen();
             return;
         }
         setSize(width, height);
@@ -485,6 +746,40 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         } else {
             setLocationRelativeTo(null);
         }
+        fitToScreen();
+    }
+
+    // 창이 화면(작업 표시줄·Dock 제외)보다 크면 줄이고 안쪽으로 옮긴다. 화면이 작거나 배율이 큰 노트북에서 아래가 잘리지 않게 한다.
+    private void fitToScreen() {
+        Rectangle bounds = getBounds();
+        Rectangle usable = usableScreenArea(bounds);
+        if (bounds.width <= usable.width && bounds.height <= usable.height) {
+            return;
+        }
+        int width = Math.min(bounds.width, usable.width);
+        int height = Math.min(bounds.height, usable.height);
+        int x = Math.max(usable.x, Math.min(bounds.x, usable.x + usable.width - width));
+        int y = Math.max(usable.y, Math.min(bounds.y, usable.y + usable.height - height));
+        setBounds(x, y, width, height);
+    }
+
+    // 창이 가장 많이 걸쳐 있는 모니터에서 작업 표시줄·Dock을 뺀 영역
+    private Rectangle usableScreenArea(Rectangle near) {
+        GraphicsConfiguration best = getGraphicsConfiguration();
+        long bestArea = 0;
+        for (GraphicsDevice device : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            GraphicsConfiguration config = device.getDefaultConfiguration();
+            Rectangle visible = config.getBounds().intersection(near);
+            long area = visible.isEmpty() ? 0 : (long) visible.width * visible.height;
+            if (area > bestArea) {
+                bestArea = area;
+                best = config;
+            }
+        }
+        Rectangle screen = best.getBounds();
+        Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(best);
+        return new Rectangle(screen.x + insets.left, screen.y + insets.top,
+                screen.width - insets.left - insets.right, screen.height - insets.top - insets.bottom);
     }
 
     // 모니터 구성이 바뀌어 화면 밖으로 나간 위치는 쓰지 않는다
@@ -518,13 +813,13 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
     private void copyLog() {
         Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(log.getText()), null);
-        log.info("로그를 복사했습니다.");
+        log.info("기록을 복사했습니다.");
     }
 
     private void saveLog() {
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
         JFileChooser chooser = new JFileChooser();
-        chooser.setDialogTitle("로그 저장");
+        chooser.setDialogTitle("기록 저장");
         chooser.setSelectedFile(new java.io.File("knou-auto-player-" + stamp + ".log"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
@@ -532,9 +827,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         Path target = chooser.getSelectedFile().toPath();
         try {
             Files.writeString(target, log.getText(), StandardCharsets.UTF_8);
-            log.info("로그를 저장했습니다: " + target);
+            log.info("기록을 저장했습니다: " + target);
         } catch (IOException e) {
-            log.error("로그 저장 실패: " + e.getMessage());
+            log.error("기록 저장 실패: " + e.getMessage());
         }
     }
 
@@ -604,83 +899,26 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
     // ---------------------------------------------------------------- 룩앤필
 
-    /** FlatLaf 밝은 테마를 적용하고, 실패하면 시스템 룩앤필로 폴백. 어떤 창이든 만들기 전에 호출. */
+    /** 밝은 테마를 적용하고, 실패하면 시스템 룩앤필로 폴백. 어떤 창이든 만들기 전에 호출. */
     public static void setupLookAndFeel() {
-        if (System.getProperty("os.name", "").toLowerCase().contains("mac")) {
+        if (Theme.isMac()) {
             System.setProperty("apple.laf.useScreenMenuBar", "true");
             System.setProperty("apple.awt.application.name", APP_NAME);
-            System.setProperty("apple.awt.application.appearance", "system");
+            // 화면이 밝은 색 하나뿐이므로 제목 표시줄도 밝게 고정
+            System.setProperty("apple.awt.application.appearance", "NSAppearanceNameAqua");
         }
         try {
-            if (FlatLightLaf.setup()) {
-                applyFonts();
-                applyUiTweaks();
+            if (Theme.install()) {
                 return;
             }
         } catch (Throwable e) {
-            System.err.println("FlatLaf 적용 실패: " + e.getMessage());
+            System.err.println("테마 적용 실패: " + e.getMessage());
         }
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception e) {
             System.err.println("시스템 룩앤필 적용 실패: " + e.getMessage());
         }
-    }
-
-    // 번들한 Pretendard를 기본 글꼴로. Windows/macOS에서 같은 글꼴로 보이게 한다. 실패하면 FlatLaf 기본 글꼴 유지.
-    private static void applyFonts() {
-        Font regular = loadFont("/fonts/Pretendard-Regular.otf");
-        Font semibold = loadFont("/fonts/Pretendard-SemiBold.otf");
-        if (regular == null) {
-            return;
-        }
-        float size = 13f;
-        UIManager.put("defaultFont", regular.deriveFont(size));
-        if (semibold != null) {
-            UIManager.put("semibold.font", semibold.deriveFont(size));
-            UIManager.put("h4.font", semibold.deriveFont(size));
-        }
-    }
-
-    private static Font loadFont(String resource) {
-        try (java.io.InputStream in = GUI.class.getResourceAsStream(resource)) {
-            if (in == null) {
-                return null;
-            }
-            Font font = Font.createFont(Font.TRUETYPE_FONT, in);
-            GraphicsEnvironment.getLocalGraphicsEnvironment().registerFont(font);
-            return font;
-        } catch (Exception e) {
-            System.err.println("글꼴 로딩 실패 (" + resource + "): " + e.getMessage());
-            return null;
-        }
-    }
-
-    // 입력란 모서리를 버튼과 맞추고, 기본 버튼은 강조색으로 채운다 (강조색은 시스템 또는 FlatLaf 기본 파랑 하나)
-    private static void applyUiTweaks() {
-        UIManager.put("TextComponent.arc", 6);
-        UIManager.put("Component.arrowType", "chevron");
-
-        Color accent = UIManager.getColor("Component.accentColor");
-        if (accent == null) {
-            return;
-        }
-        UIManager.put("Button.default.background", accent);
-        UIManager.put("Button.default.foreground", Color.WHITE);
-        UIManager.put("Button.default.hoverBackground", shade(accent, 0.08f));
-        UIManager.put("Button.default.pressedBackground", shade(accent, 0.16f));
-        UIManager.put("Button.default.focusedBackground", accent);
-        UIManager.put("Button.default.borderColor", accent);
-        UIManager.put("Button.default.hoverBorderColor", shade(accent, 0.08f));
-        UIManager.put("Button.default.focusedBorderColor", accent);
-        UIManager.put("Button.default.boldText", false);
-    }
-
-    private static Color shade(Color color, float amount) {
-        return new Color(
-                Math.round(color.getRed() * (1 - amount)),
-                Math.round(color.getGreen() * (1 - amount)),
-                Math.round(color.getBlue() * (1 - amount)));
     }
 
     public static void main(String[] args) {
