@@ -7,6 +7,7 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JPanel;
 import javax.swing.JToggleButton;
+import javax.swing.Timer;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
@@ -18,14 +19,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 둘 이상 중 하나를 고르는 조작부. 회색 캡슐 안에서 고른 쪽이 흰 캡슐로 떠 보인다.
+ * 둘 이상 중 하나를 고르는 조작부. 밑이 비치는 회색 캡슐 안에서 고른 쪽이 흰 캡슐로 떠 보인다.
  */
 public class SegmentedControl extends JPanel {
 
     private static final int HEIGHT = 34;
     private static final int PADDING = 3;
 
+    private static final int SLIDE_MILLIS = 200;
+
     private final List<JToggleButton> buttons = new ArrayList<>();
+    // 흰 캡슐이 옮겨 가는 동안: 떠난 자리와 떠난 때
+    private float slideFrom;
+    private long slideStart;
+    private float thumbX = Float.NaN;
+    private final Timer slideTimer = new Timer(16, e -> repaint());
     private final List<Runnable> listeners = new ArrayList<>();
 
     public SegmentedControl(String... labels) {
@@ -43,6 +51,11 @@ public class SegmentedControl extends JPanel {
             button.addItemListener(e -> {
                 repaint();
                 if (button.isSelected()) {
+                    if (isShowing() && !Float.isNaN(thumbX)) {
+                        slideFrom = thumbX;
+                        slideStart = System.nanoTime();
+                        slideTimer.start();
+                    }
                     listeners.forEach(Runnable::run);
                 }
             });
@@ -94,7 +107,7 @@ public class SegmentedControl extends JPanel {
         try {
             FlatUIUtils.setRenderingHints(g2);
             float height = getHeight();
-            g2.setColor(Theme.FILL_STRONG);
+            g2.setColor(Theme.FILL);
             g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), height, height, height));
 
             for (JToggleButton button : buttons) {
@@ -102,11 +115,26 @@ public class SegmentedControl extends JPanel {
                     continue;
                 }
                 float x = button.getX();
+                if (slideTimer.isRunning()) {
+                    float t = (System.nanoTime() - slideStart) / (SLIDE_MILLIS * 1_000_000f);
+                    if (t >= 1f) {
+                        slideTimer.stop();
+                    } else {
+                        // 빠르게 출발해 부드럽게 멈춘다
+                        float eased = 1f - (1f - t) * (1f - t) * (1f - t);
+                        x = slideFrom + (x - slideFrom) * eased;
+                    }
+                }
+                thumbX = x;
                 float y = button.getY();
                 float w = button.getWidth();
                 float h = button.getHeight();
-                // 떠 있는 느낌을 주는 옅은 그림자
-                g2.setColor(new Color(0, 0, 0, 0x1F));
+                // 떠 있는 느낌을 주는 그림자: 넓게 옅은 것과 가까이 짙은 것
+                float spread = UIScale.scale(1f);
+                g2.setColor(new Color(0, 0, 0, 0x0D));
+                g2.fill(new RoundRectangle2D.Float(x - spread, y - spread + UIScale.scale(1.5f),
+                        w + spread * 2, h + spread * 2, h + spread * 2, h + spread * 2));
+                g2.setColor(new Color(0, 0, 0, 0x1C));
                 g2.fill(new RoundRectangle2D.Float(x, y + UIScale.scale(1f), w, h, h, h));
                 g2.setColor(Theme.SURFACE);
                 g2.fill(new RoundRectangle2D.Float(x, y, w, h, h, h));
@@ -124,8 +152,8 @@ public class SegmentedControl extends JPanel {
             setContentAreaFilled(false);
             setBorderPainted(false);
             setFocusPainted(false);
-            setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(14), 0, UIScale.scale(14)));
-            setFont(Theme.font(13f));
+            setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(16), 0, UIScale.scale(16)));
+            setFont(Theme.semibold(13f));
         }
 
         @Override

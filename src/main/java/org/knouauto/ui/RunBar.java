@@ -5,11 +5,13 @@ import com.formdev.flatlaf.util.UIScale;
 
 import javax.swing.JComponent;
 import javax.swing.Timer;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
 import java.awt.Shape;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.RoundRectangle2D;
 
 /**
@@ -18,7 +20,7 @@ import java.awt.geom.RoundRectangle2D;
  */
 public class RunBar extends JComponent {
 
-    private static final int HEIGHT = 5;
+    private static final int HEIGHT = 6;
     private static final int FRAME_MILLIS = 33;
     private static final long SWEEP_NANOS = 1_300_000_000L;
     private static final float SWEEP_PART = 0.35f;
@@ -88,7 +90,7 @@ public class RunBar extends JComponent {
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             FlatUIUtils.setRenderingHints(g2);
-            g2.setColor(Theme.LINE);
+            g2.setColor(Theme.FILL_STRONG);
             g2.fill(pill(0, width, height));
 
             float from;
@@ -114,6 +116,12 @@ public class RunBar extends JComponent {
             }
             g2.setPaint(new LinearGradientPaint(0, 0, width, 0, Theme.RUN_STOPS, Theme.RUN));
             g2.fill(pill(from, to - from, height));
+            if (!indeterminate) {
+                // 어디까지 왔는지 짚어 주는 밝은 점
+                float dot = height * 0.42f;
+                g2.setColor(new Color(255, 255, 255, 235));
+                g2.fill(new Ellipse2D.Float(to - height / 2f - dot / 2f, (height - dot) / 2f, dot, dot));
+            }
         } finally {
             g2.dispose();
         }

@@ -21,7 +21,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dialog;
-import java.awt.FlowLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
@@ -44,7 +44,9 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
     private static final String HINT_EMAIL = "'인증번호 받기'를 누르면 등록된 이메일로 번호를 보냅니다.";
     private static final String HINT_APP = "방송대 통합인증 앱에 표시된 인증번호를 입력하세요.";
-    private static final String SENT_PREFIX = "이메일로 인증번호를 보냈습니다.";
+    private static final String HINT_SENT = "이메일로 인증번호를 보냈습니다. 받은 번호를 입력해 주세요.";
+    /** 남은 시간이 이보다 적으면 빨갛게 보인다 */
+    private static final int HURRY_SECONDS = 30;
 
     private final Supplier<Window> owner;
     private final BlockingQueue<Action> actions = new LinkedBlockingQueue<>();
@@ -56,6 +58,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     private JPanel emailRow;
     private JButton sendButton;
     private JTextField codeField;
+    /** 인증번호 칸 안 오른쪽에 보이는 남은 시간 */
+    private JLabel timerLabel;
     private WrapText statusText;
     private JButton confirmButton;
     private JButton cancelButton;
@@ -166,7 +170,13 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
         codeField = new JTextField();
         Theme.styleField(codeField);
+        codeField.setFont(Theme.font(15f));
         codeField.putClientProperty("JTextField.placeholderText", "받은 번호 입력");
+        timerLabel = new JLabel();
+        timerLabel.setFont(Theme.semibold(12.5f));
+        timerLabel.setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(6), 0, UIScale.scale(10)));
+        timerLabel.setVisible(false);
+        codeField.putClientProperty("JTextField.trailingComponent", timerLabel);
         codeField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -192,13 +202,16 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
         confirmButton = new JButton("확인");
         confirmButton.addActionListener(e -> submit());
+        Theme.fadeWhenDisabled(confirmButton, true);
         cancelButton = new JButton("취소");
         cancelButton.addActionListener(e -> cancel());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, UIScale.scale(8), 0));
+        // 창 너비를 반씩 나눠 쓴다. 끝내는 버튼이 오른쪽
+        JPanel buttons = new JPanel(new GridLayout(1, 2, UIScale.scale(8), 0));
         buttons.setOpaque(false);
-        // macOS는 기본 버튼이 오른쪽, Windows는 왼쪽
-        buttons.add(Theme.isMac() ? cancelButton : confirmButton);
-        buttons.add(Theme.isMac() ? confirmButton : cancelButton);
+        for (JButton button : new JButton[]{cancelButton, confirmButton}) {
+            button.setMargin(new Insets(11, 16, 11, 16));
+            buttons.add(button);
+        }
 
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
@@ -212,7 +225,6 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         addStacked(content, buttons, 0);
 
         dialog.setContentPane(content);
-        dialog.getRootPane().setDefaultButton(confirmButton);
         dialog.getRootPane().registerKeyboardAction(e -> cancel(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         refresh();
@@ -261,7 +273,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     }
 
     private void submit() {
-        String code = codeField.getText().strip();
+        // 붙여 넣은 번호에 섞인 빈칸과 줄바꿈은 뺀다
+        String code = codeField.getText().replaceAll("\\s+", "");
         if (busy || code.isEmpty() || (method() == Method.EMAIL && !codeSent)) {
             return;
         }
@@ -301,13 +314,19 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         boolean ready = !codeField.getText().isBlank() && (!emailMethod || codeSent);
         confirmButton.setEnabled(!busy && ready);
         cancelButton.setEnabled(!cancelling);
+        // 지금 누를 버튼이 검정으로 보이고 Enter로 눌린다: 번호를 받기 전에는 '인증번호 받기', 그 뒤로는 '확인'
+        JButton next = emailMethod && !codeSent ? sendButton : confirmButton;
+        if (dialog.getRootPane().getDefaultButton() != next) {
+            dialog.getRootPane().setDefaultButton(next);
+        }
+        showTimer();
     }
 
     private void showHint() {
         if (method() == Method.APP) {
             showStatus(HINT_APP, Theme.MUTED);
         } else if (codeSent) {
-            showCountdown();
+            showStatus(HINT_SENT, Theme.INK_2);
         } else {
             showStatus(HINT_EMAIL, Theme.MUTED);
         }
@@ -327,16 +346,15 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
     private void startCountdown(int secondsLeft) {
         stopCountdown();
+        showStatus(HINT_SENT, Theme.INK_2);
         if (secondsLeft <= 0) {
             // 사이트가 남은 시간을 알려 주지 않았다
             expiresAtNanos = 0;
-            showCountdown();
             return;
         }
         expiresAtNanos = System.nanoTime() + secondsLeft * 1_000_000_000L;
         countdown = new Timer(500, e -> onTick());
         countdown.start();
-        showCountdown();
     }
 
     private void stopCountdown() {
@@ -358,19 +376,22 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             }
             return;
         }
-        // 다른 안내(확인 중, 실패 사유)가 떠 있을 때는 덮어쓰지 않는다
-        if (!busy && method() == Method.EMAIL && statusText.getText().startsWith(SENT_PREFIX)) {
-            showCountdown();
-        }
+        showTimer();
     }
 
-    private void showCountdown() {
-        if (expiresAtNanos == 0) {
-            showStatus(SENT_PREFIX + " 받은 번호를 입력해 주세요.", Theme.INK_2);
-            return;
+    // 보낸 번호가 살아 있는 동안 인증번호 칸 안에 남은 시간을 보인다. (사이트가 알려 주지 않았으면 보이지 않는다)
+    private void showTimer() {
+        boolean counting = codeSent && expiresAtNanos != 0 && method() == Method.EMAIL;
+        if (counting) {
+            long seconds = remainingSeconds();
+            timerLabel.setText(String.format("%d:%02d", seconds / 60, seconds % 60));
+            timerLabel.setForeground(seconds <= HURRY_SECONDS ? Theme.BAD : Theme.MUTED);
         }
-        long seconds = remainingSeconds();
-        showStatus(String.format("%s 남은 시간 %d:%02d", SENT_PREFIX, seconds / 60, seconds % 60), Theme.INK_2);
+        if (timerLabel.isVisible() != counting) {
+            timerLabel.setVisible(counting);
+            codeField.revalidate();
+            codeField.repaint();
+        }
     }
 
     private long remainingSeconds() {

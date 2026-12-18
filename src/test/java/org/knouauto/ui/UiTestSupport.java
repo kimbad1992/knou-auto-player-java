@@ -61,6 +61,12 @@ final class UiTestSupport {
         return (AbstractButton) field(target, name);
     }
 
+    static void invoke(Object target, String name) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        method.invoke(target);
+    }
+
     static void invoke(Object target, String name, Class<?> type, Object argument) throws Exception {
         Method method = target.getClass().getDeclaredMethod(name, type);
         method.setAccessible(true);

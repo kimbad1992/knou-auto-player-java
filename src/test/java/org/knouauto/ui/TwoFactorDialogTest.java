@@ -11,6 +11,7 @@ import org.knouauto.login.TwoFactorPrompt.SendEmail;
 import org.knouauto.login.TwoFactorPrompt.Submit;
 
 import javax.swing.JDialog;
+import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import java.awt.event.WindowEvent;
 import java.util.Queue;
@@ -65,7 +66,9 @@ class TwoFactorDialogTest {
         onEdt(() -> {
             assertTrue(button(prompt, "confirmButton").isEnabled());
             assertEquals("다시 받기", button(prompt, "sendButton").getText());
-            assertTrue(status().contains("남은 시간 2:5"), status());
+            assertTrue(status().contains("보냈습니다"), status());
+            assertTrue(timer().isVisible(), "남은 시간이 인증번호 칸에 보인다");
+            assertTrue(timer().getText().startsWith("2:5"), timer().getText());
 
             button(prompt, "confirmButton").doClick(0);
             assertFalse(button(prompt, "confirmButton").isEnabled(), "확인하는 중");
@@ -80,11 +83,27 @@ class TwoFactorDialogTest {
         onEdt(() -> {
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
             assertTrue(status().contains("통합인증 앱"), status());
-            text(prompt, "codeField").setText("  246802 ");
+            text(prompt, "codeField").setText("  246 802\n");
             assertTrue(button(prompt, "confirmButton").isEnabled());
             button(prompt, "confirmButton").doClick(0);
         });
-        assertEquals(new Submit(Method.APP, "246802"), prompt.awaitAction());
+        assertEquals(new Submit(Method.APP, "246802"), prompt.awaitAction(), "섞여 들어온 빈칸은 뺀다");
+    }
+
+    @Test
+    void enterPressesTheNextStep() throws Exception {
+        onEdt(() -> {
+            assertEquals(button(prompt, "sendButton"), dialog.getRootPane().getDefaultButton(), "번호를 받기 전");
+            button(prompt, "sendButton").doClick(0);
+        });
+        prompt.awaitAction();
+        prompt.emailSent("발송되었습니다.", 175);
+        onEdt(() -> {
+            assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton(), "번호를 받은 뒤");
+            ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
+            assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton(), "앱 인증");
+            assertFalse(timer().isVisible(), "앱 인증에는 남은 시간이 없다");
+        });
     }
 
     @Test
@@ -158,6 +177,8 @@ class TwoFactorDialogTest {
         onEdt(() -> {
             assertFalse(button(prompt, "confirmButton").isEnabled(), "시간이 지난 번호로는 확인할 수 없다");
             assertTrue(status().contains("지났습니다"), status());
+            assertFalse(timer().isVisible());
+            assertEquals(button(prompt, "sendButton"), dialog.getRootPane().getDefaultButton(), "다시 받아야 한다");
         });
     }
 
@@ -167,7 +188,8 @@ class TwoFactorDialogTest {
         prompt.awaitAction();
         prompt.emailSent("발송되었습니다.", 0);
         onEdt(() -> {
-            assertFalse(status().contains("남은 시간"), status());
+            assertFalse(timer().isVisible(), "모르는 시간은 보이지 않는다");
+            assertTrue(status().contains("보냈습니다"), status());
             text(prompt, "codeField").setText("135790");
             assertTrue(button(prompt, "confirmButton").isEnabled());
         });
@@ -206,6 +228,10 @@ class TwoFactorDialogTest {
 
     private String status() throws Exception {
         return ((JTextArea) field(prompt, "statusText")).getText();
+    }
+
+    private JLabel timer() throws Exception {
+        return (JLabel) field(prompt, "timerLabel");
     }
 
     @SuppressWarnings("unchecked")

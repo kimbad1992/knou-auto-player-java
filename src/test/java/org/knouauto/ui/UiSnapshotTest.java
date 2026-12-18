@@ -3,6 +3,7 @@ package org.knouauto.ui;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.knouauto.GUI;
+import org.knouauto.logger.ColorLogger;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -45,14 +46,16 @@ class UiSnapshotTest {
 
     @Test
     void mainWindow() throws Exception {
-        onEdt(() -> {
-            GUI gui = new GUI();
-            try {
-                Dimension minimum = gui.getMinimumSize();
-                gui.setSize(Math.max(minimum.width, 580), minimum.height + 90);
+        GUI[] window = new GUI[1];
+        try {
+            onEdt(() -> {
+                GUI gui = new GUI();
+                window[0] = gui;
+                Dimension preferred = gui.getPreferredSize();
+                gui.setSize(Math.max(preferred.width, 500), preferred.height);
                 gui.validate();
                 snapshot(gui, "main-idle");
-                assertNothingClipped(gui, "기본 크기");
+                assertNothingClipped(gui, "설정 화면");
 
                 text(gui, "userIdField").setText("tester01");
                 ((JPasswordField) text(gui, "passwordField")).setText("mock-pass-1!");
@@ -61,21 +64,59 @@ class UiSnapshotTest {
                 }
                 gui.validate();
                 snapshot(gui, "main-ready");
+                assertNothingClipped(gui, "설정 화면 (입력 뒤)");
 
+                // 로그인이 거부된 뒤
+                invoke(gui, "showAccountError");
+                gui.validate();
+                snapshot(gui, "main-login-rejected");
+                assertNothingClipped(gui, "설정 화면 (로그인 거부)");
+                text(gui, "userIdField").setText("tester01");
+
+                // 기록 화면: 아직 아무것도 없을 때
+                invoke(gui, "showPage", String.class, "log");
+                gui.validate();
+                snapshot(gui, "main-log-empty");
+                assertNothingClipped(gui, "기록 화면");
+
+                // 수강 중
                 invoke(gui, "setRunning", boolean.class, true);
+                ColorLogger log = (ColorLogger) field(gui, "log");
+                log.info("로그인 완료");
+                log.info("과목 선택: 데이터베이스시스템, 알고리즘");
+                log.info("데이터베이스시스템 · 남은 영상 3개");
+                log.success("✓ 6강. 관계 대수 (41:52)");
+                log.info("▶ 7강. 정규화 (43:10)");
+            });
+            // 기록은 EDT에 넘겨져 들어가므로 한 번 비운 뒤에 그린다
+            onEdt(() -> {
+                GUI gui = window[0];
+                // 재생을 준비하는 동안: 하는 일과 대상이 두 줄로 보인다
+                gui.onStatus("재생 준비 중 · 7강. 정규화");
+                gui.validate();
+                snapshot(gui, "main-preparing");
+                assertNothingClipped(gui, "기록 화면 (준비 중)");
+
                 gui.onProgress("데이터베이스시스템 :: 7강. 정규화", "18:24", "43:10", 42.6);
                 gui.validate();
                 snapshot(gui, "main-running");
+                assertNothingClipped(gui, "기록 화면 (수강 중)");
 
-                // 가장 작게 줄였을 때
-                gui.setSize(minimum);
+                // 가장 작게 줄였을 때: 설정 화면은 스크롤된다
+                invoke(gui, "onStopped");
+                invoke(gui, "showPage", String.class, "settings");
+                gui.setSize(gui.getMinimumSize());
                 gui.validate();
                 snapshot(gui, "main-minimum");
                 assertNothingClipped(gui, "최소 크기");
-            } finally {
-                gui.dispose();
-            }
-        });
+            });
+        } finally {
+            onEdt(() -> {
+                if (window[0] != null) {
+                    window[0].dispose();
+                }
+            });
+        }
     }
 
     @Test

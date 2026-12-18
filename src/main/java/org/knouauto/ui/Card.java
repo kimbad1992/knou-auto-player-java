@@ -4,6 +4,7 @@ import com.formdev.flatlaf.ui.FlatUIUtils;
 import com.formdev.flatlaf.util.UIScale;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -22,26 +23,29 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * 모서리가 둥근 흰 카드. 줄({@link #addRow})을 넣으면 줄 사이에 가는 선을 긋는다.
- * 줄은 왼쪽에 이름, 오른쪽에 조작부를 둔다.
+ * 모서리가 둥근 카드. 바탕의 빛이 살짝 비치는 흰 면이며 테두리와 그림자는 없다.
+ * 줄({@link #addRow})을 넣으면 줄 사이에 가는 선을 긋는다. 줄은 왼쪽에 이름, 오른쪽에 조작부를 둔다.
  */
 public class Card extends JPanel {
 
-    private static final int ROW_HEIGHT = 44;
-    private static final int ROW_PADDING = 14;
-    private static final int LABEL_WIDTH = 84;
+    private static final int FIELD_ROW_HEIGHT = 46;
+    private static final int ROW_HEIGHT = 48;
+    private static final int ROW_PADDING = 16;
+    private static final int ROW_PADDING_VERTICAL = 8;
+    private static final int LABEL_WIDTH = 72;
 
     public Card() {
         setOpaque(false);
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
-        setBorder(BorderFactory.createEmptyBorder(1, 1, 1, 1));
+        int edge = UIScale.scale(2);
+        setBorder(BorderFactory.createEmptyBorder(edge, 0, edge, 0));
     }
 
-    /** 내용 하나로 꽉 채운 카드 (예: 로그) */
+    /** 내용 하나로 꽉 채운 카드 (예: 기록). 둥근 모서리가 가려지지 않게 안쪽으로 들인다. */
     public static Card wrapping(JComponent content) {
         Card card = new Card();
         card.setLayout(new BorderLayout());
-        int inset = UIScale.scale(4);
+        int inset = UIScale.scale(5);
         card.setBorder(BorderFactory.createEmptyBorder(inset, inset, inset, inset));
         card.add(content, BorderLayout.CENTER);
         return card;
@@ -73,22 +77,34 @@ public class Card extends JPanel {
         repaint();
     }
 
-    /** 이름 + 오른쪽 끝의 스위치. 줄 어디를 눌러도 스위치가 바뀐다. */
-    public static JPanel switchRow(String label, JCheckBox toggle, String tooltip) {
+    /**
+     * 이름과 설명 + 오른쪽 끝의 스위치. 줄 어디를 눌러도 스위치가 바뀐다.
+     *
+     * @param description 이름 아래에 작게 보일 한 줄 설명
+     */
+    public static JPanel switchRow(String label, String description, JCheckBox toggle) {
         JLabel name = new JLabel(label);
         name.setForeground(Theme.INK);
+        JLabel detail = Theme.muted(description);
+        // 창이 좁으면 줄을 밀어내지 않고 말줄임표로 줄어든다
+        detail.setMinimumSize(new Dimension(0, detail.getPreferredSize().height));
         toggle.getAccessibleContext().setAccessibleName(label);
+        toggle.getAccessibleContext().setAccessibleDescription(description);
 
-        JPanel row = rowPanel();
-        row.add(name, BorderLayout.CENTER);
+        JPanel text = new JPanel();
+        text.setOpaque(false);
+        text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        detail.setAlignmentX(Component.LEFT_ALIGNMENT);
+        text.add(name);
+        text.add(Box.createVerticalStrut(UIScale.scale(2)));
+        text.add(detail);
+
+        JPanel row = rowPanel(ROW_HEIGHT);
+        row.add(centered(text), BorderLayout.CENTER);
         row.add(toggle, BorderLayout.EAST);
-        if (tooltip != null) {
-            row.setToolTipText(tooltip);
-            name.setToolTipText(tooltip);
-            toggle.setToolTipText(tooltip);
-        }
 
-        MouseAdapter press = new MouseAdapter() {
+        row.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (toggle.isEnabled() && e.getButton() == MouseEvent.BUTTON1) {
@@ -96,9 +112,7 @@ public class Card extends JPanel {
                     toggle.doClick(0);
                 }
             }
-        };
-        row.addMouseListener(press);
-        name.addMouseListener(press);
+        });
         row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         return row;
     }
@@ -110,13 +124,13 @@ public class Card extends JPanel {
         name.setLabelFor(field);
         name.setPreferredSize(new Dimension(UIScale.scale(LABEL_WIDTH), name.getPreferredSize().height));
 
-        JPanel row = rowPanel();
+        JPanel row = rowPanel(FIELD_ROW_HEIGHT);
         row.add(name, BorderLayout.WEST);
         row.add(centered(field), BorderLayout.CENTER);
         return row;
     }
 
-    private static JPanel rowPanel() {
+    private static JPanel rowPanel(int minimumHeight) {
         JPanel row = new JPanel(new BorderLayout(UIScale.scale(12), 0)) {
             @Override
             public Dimension getMaximumSize() {
@@ -126,12 +140,13 @@ public class Card extends JPanel {
             @Override
             public Dimension getPreferredSize() {
                 Dimension size = super.getPreferredSize();
-                return new Dimension(size.width, Math.max(size.height, UIScale.scale(ROW_HEIGHT)));
+                return new Dimension(size.width, Math.max(size.height, UIScale.scale(minimumHeight)));
             }
         };
         row.setOpaque(false);
-        int padding = UIScale.scale(ROW_PADDING);
-        row.setBorder(BorderFactory.createEmptyBorder(0, padding, 0, padding));
+        int side = UIScale.scale(ROW_PADDING);
+        int vertical = UIScale.scale(ROW_PADDING_VERTICAL);
+        row.setBorder(BorderFactory.createEmptyBorder(vertical, side, vertical, side));
         return row;
     }
 
@@ -152,12 +167,8 @@ public class Card extends JPanel {
         try {
             FlatUIUtils.setRenderingHints(g2);
             float arc = UIScale.scale(Theme.RADIUS_CARD * 2f);
-            float w = getWidth();
-            float h = getHeight();
-            g2.setColor(Theme.LINE);
-            g2.fill(new RoundRectangle2D.Float(0, 0, w, h, arc, arc));
-            g2.setColor(Theme.SURFACE);
-            g2.fill(new RoundRectangle2D.Float(1, 1, w - 2, h - 2, arc - 2, arc - 2));
+            g2.setColor(Theme.CARD);
+            g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), arc, arc));
         } finally {
             g2.dispose();
         }

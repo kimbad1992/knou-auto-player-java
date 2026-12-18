@@ -13,13 +13,13 @@ import java.awt.Graphics2D;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * 켜고 끄는 스위치. 동작은 체크박스 그대로이고 모양만 다르다. (꺼짐: 회색, 켜짐: 검정)
+ * 켜고 끄는 스위치. 동작은 체크박스 그대로이고 모양만 다르다. (꺼짐: 밑이 비치는 회색, 켜짐: 검정)
  */
 public class ToggleSwitch extends JCheckBox {
 
-    private static final int TRACK_WIDTH = 36;
-    private static final int TRACK_HEIGHT = 22;
-    private static final int KNOB_WIDTH = 19;
+    private static final int TRACK_WIDTH = 40;
+    private static final int TRACK_HEIGHT = 24;
+    private static final int KNOB_WIDTH = 18;
     private static final int KNOB_INSET = 3;
     // 키보드로 골랐을 때 바깥에 그리는 테두리의 자리
     private static final int FOCUS_MARGIN = 3;
@@ -87,15 +87,15 @@ public class ToggleSwitch extends JCheckBox {
 
             if (isFocusOwner() && isEnabled()) {
                 float margin = UIScale.scale((float) FOCUS_MARGIN);
-                g2.setColor(new Color(0x1D, 0x1D, 0x1F, 0x38));
+                g2.setColor(Theme.focusRing());
                 g2.fill(new RoundRectangle2D.Float(x - margin, y - margin, trackWidth + margin * 2,
                         trackHeight + margin * 2, trackHeight + margin * 2, trackHeight + margin * 2));
             }
 
             Color off = getModel().isRollover() && isEnabled() ? Theme.FILL_PRESSED : Theme.FILL_STRONG;
-            Color track = mix(off, Theme.INK, position);
+            Color track = mix(off, Theme.ACT, position);
             if (!isEnabled()) {
-                track = mix(track, Theme.SURFACE, 0.55f);
+                track = new Color(track.getRed(), track.getGreen(), track.getBlue(), track.getAlpha() * 45 / 100);
             }
             g2.setColor(track);
             g2.fill(new RoundRectangle2D.Float(x, y, trackWidth, trackHeight, trackHeight, trackHeight));
@@ -105,8 +105,12 @@ public class ToggleSwitch extends JCheckBox {
             float knobHeight = trackHeight - inset * 2;
             float travel = trackWidth - inset * 2 - knobWidth;
             float knobX = x + inset + travel * position;
-            // 손잡이 아래의 옅은 그림자
-            g2.setColor(new Color(0, 0, 0, 0x26));
+            // 손잡이 아래의 그림자: 가까이 짙은 것과 넓게 옅은 것
+            float spread = UIScale.scale(1.5f);
+            g2.setColor(new Color(0, 0, 0, 0x14));
+            g2.fill(new RoundRectangle2D.Float(knobX - spread, y + inset - spread + UIScale.scale(2f),
+                    knobWidth + spread * 2, knobHeight + spread * 2, knobHeight + spread * 2, knobHeight + spread * 2));
+            g2.setColor(new Color(0, 0, 0, 0x2E));
             g2.fill(new RoundRectangle2D.Float(knobX, y + inset + UIScale.scale(0.75f), knobWidth, knobHeight,
                     knobHeight, knobHeight));
             g2.setColor(Color.WHITE);
@@ -121,6 +125,7 @@ public class ToggleSwitch extends JCheckBox {
         return new Color(
                 Math.round(from.getRed() + (to.getRed() - from.getRed()) * t),
                 Math.round(from.getGreen() + (to.getGreen() - from.getGreen()) * t),
-                Math.round(from.getBlue() + (to.getBlue() - from.getBlue()) * t));
+                Math.round(from.getBlue() + (to.getBlue() - from.getBlue()) * t),
+                Math.round(from.getAlpha() + (to.getAlpha() - from.getAlpha()) * t));
     }
 }
