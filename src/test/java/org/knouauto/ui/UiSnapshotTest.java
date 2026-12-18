@@ -1,0 +1,220 @@
+package org.knouauto.ui;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.knouauto.GUI;
+import org.knouauto.logger.ColorLogger;
+
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JPasswordField;
+import javax.swing.JTextField;
+import javax.swing.RootPaneContainer;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
+import java.awt.Window;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.knouauto.ui.UiTestSupport.field;
+import static org.knouauto.ui.UiTestSupport.invoke;
+import static org.knouauto.ui.UiTestSupport.onEdt;
+import static org.knouauto.ui.UiTestSupport.text;
+
+/**
+ * 화면을 띄우지 않고 그려서 build/ui-snapshots 에 PNG로 남기고, 글자가 잘리는 곳이 없는지 확인한다.
+ * 글꼴을 함께 배포하므로 Windows와 macOS에서 글자 폭이 같다.
+ */
+class UiSnapshotTest {
+
+    private static final Path OUTPUT = Path.of("build", "ui-snapshots");
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        UiTestSupport.prepare();
+        Files.createDirectories(OUTPUT);
+    }
+
+    @Test
+    void mainWindow() throws Exception {
+        GUI[] window = new GUI[1];
+        try {
+            onEdt(() -> {
+                GUI gui = new GUI();
+                window[0] = gui;
+                Dimension preferred = gui.getPreferredSize();
+                gui.setSize(Math.max(preferred.width, 500), preferred.height);
+                gui.validate();
+                snapshot(gui, "main-idle");
+                assertNothingClipped(gui, "설정 화면");
+
+                text(gui, "userIdField").setText("tester01");
+                ((JPasswordField) text(gui, "passwordField")).setText("mock-pass-1!");
+                for (String name : List.of("headlessCheckBox", "autoLoginCheckBox", "overLimitCheckBox")) {
+                    ((AbstractButton) field(gui, name)).setSelected(true);
+                }
+                gui.validate();
+                snapshot(gui, "main-ready");
+                assertNothingClipped(gui, "설정 화면 (입력 뒤)");
+
+                // 로그인이 거부된 뒤
+                invoke(gui, "showAccountError");
+                gui.validate();
+                snapshot(gui, "main-login-rejected");
+                assertNothingClipped(gui, "설정 화면 (로그인 거부)");
+                text(gui, "userIdField").setText("tester01");
+
+                // 기록 화면: 아직 아무것도 없을 때
+                invoke(gui, "showPage", String.class, "log");
+                gui.validate();
+                snapshot(gui, "main-log-empty");
+                assertNothingClipped(gui, "기록 화면");
+
+                // 수강 중
+                invoke(gui, "setRunning", boolean.class, true);
+                ColorLogger log = (ColorLogger) field(gui, "log");
+                log.info("로그인 완료");
+                log.info("과목 선택: 데이터베이스시스템, 알고리즘");
+                log.info("데이터베이스시스템 · 남은 영상 3개");
+                log.success("✓ 6강. 관계 대수 (41:52)");
+                log.info("▶ 7강. 정규화 (43:10)");
+            });
+            // 기록은 EDT에 넘겨져 들어가므로 한 번 비운 뒤에 그린다
+            onEdt(() -> {
+                GUI gui = window[0];
+                // 재생을 준비하는 동안: 하는 일과 대상이 두 줄로 보인다
+                gui.onStatus("재생 준비 중 · 7강. 정규화");
+                gui.validate();
+                snapshot(gui, "main-preparing");
+                assertNothingClipped(gui, "기록 화면 (준비 중)");
+
+                gui.onProgress("데이터베이스시스템 :: 7강. 정규화", "18:24", "43:10", 42.6);
+                gui.validate();
+                snapshot(gui, "main-running");
+                assertNothingClipped(gui, "기록 화면 (수강 중)");
+
+                // 가장 작게 줄였을 때: 설정 화면은 스크롤된다
+                invoke(gui, "onStopped");
+                invoke(gui, "showPage", String.class, "settings");
+                gui.setSize(gui.getMinimumSize());
+                gui.validate();
+                snapshot(gui, "main-minimum");
+                assertNothingClipped(gui, "최소 크기");
+            });
+        } finally {
+            onEdt(() -> {
+                if (window[0] != null) {
+                    window[0].dispose();
+                }
+            });
+        }
+    }
+
+    @Test
+    void twoFactorDialog() throws Exception {
+        TwoFactorDialog prompt = new TwoFactorDialog(() -> null);
+        JDialog[] dialog = new JDialog[1];
+        onEdt(() -> {
+            dialog[0] = prompt.build(null, "tester01", "te****@example.com");
+            snapshot(dialog[0], "two-factor-start");
+            assertNothingClipped(dialog[0], "추가 인증 창");
+        });
+
+        prompt.emailSent("등록된 이메일로 인증번호가 발송되었습니다.", 175);
+        onEdt(() -> {
+            text(prompt, "codeField").setText("135790");
+            dialog[0].validate();
+            snapshot(dialog[0], "two-factor-sent");
+            assertNothingClipped(dialog[0], "추가 인증 창 (보낸 뒤)");
+        });
+
+        prompt.failed("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
+        onEdt(() -> snapshot(dialog[0], "two-factor-failed"));
+
+        onEdt(() -> {
+            ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
+            dialog[0].validate();
+            snapshot(dialog[0], "two-factor-app");
+            assertNothingClipped(dialog[0], "추가 인증 창 (앱)");
+        });
+
+        prompt.close();
+        onEdt(() -> {
+        });
+    }
+
+    @Test
+    void lectureSelectionDialog() throws Exception {
+        onEdt(() -> {
+            List<String> titles = List.of("데이터베이스시스템", "알고리즘", "운영체제", "컴퓨터구조",
+                    "소프트웨어공학", "인공지능", "대학영어", "세계의역사");
+            JDialog dialog = LectureSelectionDialog.build(null, titles, List.of("알고리즘", "운영체제"));
+            try {
+                dialog.addNotify();
+                dialog.validate();
+                snapshot(dialog, "lecture-selection");
+                assertNothingClipped(dialog, "과목 선택 창");
+            } finally {
+                dialog.dispose();
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 도우미
+
+    // 창의 내용을 2배 해상도로 그려 저장한다
+    private static void snapshot(Window window, String name) throws Exception {
+        JComponent root = ((RootPaneContainer) window).getRootPane();
+        int scale = 2;
+        BufferedImage image = new BufferedImage(root.getWidth() * scale, root.getHeight() * scale,
+                BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.scale(scale, scale);
+            root.paint(g);
+        } finally {
+            g.dispose();
+        }
+        ImageIO.write(image, "png", OUTPUT.resolve(name + ".png").toFile());
+    }
+
+    // 보이는 글자(이름표·버튼)가 필요한 너비보다 좁게 놓이지 않았는지 확인
+    private static void assertNothingClipped(Window window, String where) {
+        List<String> clipped = new ArrayList<>();
+        collectClipped(((RootPaneContainer) window).getContentPane(), clipped);
+        assertTrue(clipped.isEmpty(), where + "에서 글자가 잘립니다: " + clipped);
+    }
+
+    private static void collectClipped(Container parent, List<String> clipped) {
+        for (Component child : parent.getComponents()) {
+            if (!child.isVisible()) {
+                continue;
+            }
+            String text = null;
+            if (child instanceof JLabel label) {
+                text = label.getText();
+            } else if (child instanceof AbstractButton button) {
+                text = button.getText();
+            }
+            if (text != null && !text.isEmpty()) {
+                Dimension preferred = child.getPreferredSize();
+                if (child.getWidth() < preferred.width || child.getHeight() < preferred.height) {
+                    clipped.add("'" + text + "' " + child.getWidth() + "x" + child.getHeight()
+                            + " (필요 " + preferred.width + "x" + preferred.height + ")");
+                }
+            }
+            if (child instanceof Container container) {
+                collectClipped(container, clipped);
+            }
+        }
+    }
+}
