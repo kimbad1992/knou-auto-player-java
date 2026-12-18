@@ -1,0 +1,75 @@
+package org.knouauto.ui;
+
+import org.knouauto.GUI;
+
+import javax.swing.AbstractButton;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import java.awt.GraphicsEnvironment;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
+/** 화면 테스트 공통 도우미. 창을 띄우지 않고 만들어서 다룬다. */
+final class UiTestSupport {
+
+    private UiTestSupport() {
+    }
+
+    interface EdtTask {
+        void run() throws Exception;
+    }
+
+    /** 화면이 있는 환경에서만 진행하고, 앱과 같은 테마를 적용한다. */
+    static void prepare() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "화면이 없는 환경에서는 건너뜁니다.");
+        // 저장된 로그인 정보로 자동 시작하지 않게 한다
+        System.setProperty("knou.skipAutoLogin", "true");
+        SwingUtilities.invokeAndWait(GUI::setupLookAndFeel);
+    }
+
+    /** EDT에서 실행하고 끝날 때까지 기다린다. 앞서 EDT에 넘긴 일도 그 전에 모두 처리된다. */
+    static void onEdt(EdtTask task) throws Exception {
+        Throwable[] failure = new Throwable[1];
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                task.run();
+            } catch (Throwable e) {
+                failure[0] = e;
+            }
+        });
+        if (failure[0] instanceof Error error) {
+            throw error;
+        }
+        if (failure[0] instanceof Exception exception) {
+            throw exception;
+        }
+    }
+
+    static Object field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    static JTextField text(Object target, String name) throws Exception {
+        return (JTextField) field(target, name);
+    }
+
+    static AbstractButton button(Object target, String name) throws Exception {
+        return (AbstractButton) field(target, name);
+    }
+
+    static void invoke(Object target, String name) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        method.invoke(target);
+    }
+
+    static void invoke(Object target, String name, Class<?> type, Object argument) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name, type);
+        method.setAccessible(true);
+        method.invoke(target, argument);
+    }
+}

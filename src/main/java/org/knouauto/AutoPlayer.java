@@ -1,19 +1,25 @@
 package org.knouauto;
 
+import org.knouauto.browser.BrowserLauncher;
 import org.knouauto.enums.LectureSelector;
 import org.knouauto.enums.PlayerSelector;
 import org.knouauto.logger.ColorLogger;
+import org.knouauto.login.KnouLogin;
+import org.knouauto.login.LoginFailedException;
 import org.knouauto.model.Exam;
 import org.knouauto.model.Lecture;
 import org.knouauto.model.Video;
+import org.knouauto.settings.BrowserProfile;
+import org.knouauto.ui.LectureSelectionDialog;
+import org.knouauto.ui.TwoFactorDialog;
 import org.openqa.selenium.*;
-import org.openqa.selenium.chrome.ChromeDriver;
-import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 
 import javax.swing.*;
 import java.awt.*;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,9 +36,6 @@ public class AutoPlayer {
     public static final String LOGIN_URL = "https://ucampus.knou.ac.kr/ekp/user/login/retrieveULOLogin.do";
     public static final String STUDY_URL = "https://ucampus.knou.ac.kr/ekp/user/study/retrieveUMYStudy.sdo";
 
-    public static String[] HEADLESS_OPTIONS = {"--headless", "window-size=800x600", "disable-gpu"};
-    public static String[] MUTE_OPTIONS = {"--mute-audio"};
-
     // 영상 길이 대비 실제로 재생한 시간이 이 비율이 되면 완료로 본다 (재생 위치가 아님)
     public static final int VIDEO_ELAPSE_PERCENT = 60;
     public static final long DRIVER_WAIT_SEC = 5L;
@@ -48,14 +51,15 @@ public class AutoPlayer {
     // 목록의 분은 내림이라 기준에 살짝 못 미칠 수 있어, 목록 기준으로 남은 시간을 볼 때는 이만큼 더 듣는다
     public static final long PROGRESS_MARGIN_SEC = 60L;
 
-    private WebDriver driver;
+    // 종료 훅(다른 스레드)에서도 읽으므로 volatile
+    private volatile WebDriver driver;
     private WebDriverWait wait;
     private JavascriptExecutor js;
     private SwingWorker<Void, String> worker;
     private String mainWindowHandle;
     private Runnable stopCallback;
     private Runnable loginSuccessCallback;
-    private Runnable loginFailureCallback;
+    private Consumer<LoginFailedException.Reason> loginFailureCallback;
     private Consumer<List<String>> lectureSelectionCallback;
 
     private final ColorLogger log;
@@ -74,15 +78,11 @@ public class AutoPlayer {
     private String stopReason;   // null이면 정상 종료
     private long runStartedAt;
 
-    // 아이디/비밀번호가 틀렸거나 로그인 후 강의실로 이동하지 못한 경우
-    public static class LoginFailedException extends Exception {
-        public LoginFailedException(String message) {
-            super(message);
-        }
-    }
-
     public AutoPlayer(ColorLogger log) {
         this.log = log;
+        // 창을 강제로 닫는 등 정리 없이 끝나도 Chrome이 남지 않게 한다.
+        // (전용 프로필을 쓰는 Chrome이 남아 있으면 다음 실행에서 그 프로필을 쓸 수 없다)
+        Runtime.getRuntime().addShutdownHook(new Thread(this::quitDriver, "quit-browser"));
     }
 
     public void setStopCallback (Runnable stopCallback) {
@@ -93,8 +93,8 @@ public class AutoPlayer {
         this.loginSuccessCallback = loginSuccessCallback;
     }
 
-    // 로그인 실패(아이디/비밀번호 불일치 등) 시 호출
-    public void setLoginFailureCallback(Runnable loginFailureCallback) {
+    // 로그인 실패 시 원인과 함께 호출 (아이디/비밀번호 거부, 추가 인증 취소, 응답 없음 등)
+    public void setLoginFailureCallback(Consumer<LoginFailedException.Reason> loginFailureCallback) {
         this.loginFailureCallback = loginFailureCallback;
     }
 
@@ -125,17 +125,23 @@ public class AutoPlayer {
 
                     // WebDriver 초기화 및 옵션 설정
                     log.status("브라우저 준비 중");
-                    initializeDriver(enableHeadless, muteAudio);
+                    initializeDriver(userId, enableHeadless, muteAudio);
 
                     // 로그인 및 강의 실행
                     startLearning(userId, userPassword);
                 } catch (InterruptedException e) {
                     stopReason = "중지했습니다";
                 } catch (LoginFailedException e) {
-                    log.error(e.getMessage());
-                    stopReason = "로그인하지 못해 종료했습니다";
+                    LoginFailedException.Reason reason = e.getReason();
+                    if (reason == LoginFailedException.Reason.TWO_FACTOR_CANCELLED) {
+                        log.info(e.getMessage());
+                        stopReason = "추가 인증을 취소해 종료했습니다";
+                    } else {
+                        log.error(e.getMessage());
+                        stopReason = "로그인하지 못해 종료했습니다";
+                    }
                     if (loginFailureCallback != null) {
-                        SwingUtilities.invokeLater(loginFailureCallback);
+                        SwingUtilities.invokeLater(() -> loginFailureCallback.accept(reason));
                     }
                 } catch (UnhandledAlertException e) {
                     String alertText = e.getAlertText();
@@ -174,22 +180,39 @@ public class AutoPlayer {
         worker.execute();
     }
 
-    // WebDriver 초기화
-    private void initializeDriver(boolean enableHeadless, boolean muteAudio) {
-        ChromeOptions options = new ChromeOptions();
-        if (enableHeadless) options.addArguments(HEADLESS_OPTIONS);
-        if (muteAudio) options.addArguments(MUTE_OPTIONS);
-        driver = new ChromeDriver(options);
-        js = (JavascriptExecutor) driver;
-        wait = new WebDriverWait(driver, Duration.ofSeconds(DRIVER_WAIT_SEC));
+    // WebDriver 초기화. 아이디별 전용 프로필을 써서 로그인 추가 인증 생략(브라우저 쿠키)이 다음 실행까지 남게 한다.
+    private void initializeDriver(String userId, boolean enableHeadless, boolean muteAudio) {
+        Path profileDirectory = null;
+        try {
+            profileDirectory = BrowserProfile.directoryFor(userId);
+        } catch (IOException | RuntimeException e) {
+            log.warn("브라우저 정보 폴더를 만들지 못해 임시 브라우저로 실행합니다. 추가 인증을 다시 물을 수 있습니다.");
+            System.err.println("브라우저 프로필 폴더 생성 실패: " + e);
+        }
+        WebDriver launched = BrowserLauncher.launch(enableHeadless, muteAudio, profileDirectory, log::warn);
+        driver = launched;
+        js = (JavascriptExecutor) launched;
+        wait = new WebDriverWait(launched, Duration.ofSeconds(DRIVER_WAIT_SEC));
         // Main Window 지정
-        mainWindowHandle = driver.getWindowHandle();
+        mainWindowHandle = launched.getWindowHandle();
     }
 
     // 로그인 및 강의 실행
     private void startLearning(String userId, String userPassword) throws Exception {
         log.status("로그인 중");
-        login(userId, userPassword);
+        KnouLogin.Log loginLog = new KnouLogin.Log() {
+            @Override
+            public void info(String message) {
+                log.info(message);
+            }
+
+            @Override
+            public void status(String text) {
+                log.status(text);
+            }
+        };
+        new KnouLogin(driver, LOGIN_URL, STUDY_URL, new TwoFactorDialog(AutoPlayer::findMainWindow), loginLog,
+                KnouLogin.Timeouts.defaults()).login(userId, userPassword);
         log.info("로그인 완료");
         if (loginSuccessCallback != null) {
             SwingUtilities.invokeLater(loginSuccessCallback);
@@ -207,11 +230,21 @@ public class AutoPlayer {
             }
         }
 
-        if (driver != null) {
-            driver.quit();
-            driver = null;
-        }
+        quitDriver();
         isPlayingVideo = false;
+    }
+
+    // 작업 스레드와 종료 훅 양쪽에서 불려도 한 번만 닫는다
+    private synchronized void quitDriver() {
+        WebDriver current = driver;
+        driver = null;
+        if (current != null) {
+            try {
+                current.quit();
+            } catch (Exception e) {
+                System.err.println("브라우저 종료 실패: " + e.getMessage());
+            }
+        }
     }
 
     public void stop() {
@@ -228,42 +261,6 @@ public class AutoPlayer {
         }
         if (root != e) {
             log.error("원인: " + root.getClass().getSimpleName() + (root.getMessage() == null ? "" : ": " + root.getMessage()));
-        }
-    }
-
-    private void login(String userId, String userPassword) throws Exception {
-        driver.get(LOGIN_URL);
-
-        // 로그인 페이지 개편(2026-10): name=username 은 hidden 필드가 되었고,
-        // 신규 '아이디' 탭은 2차 인증 팝업이 뜰 수 있으므로 (구)로그인 탭으로 로그인한다.
-        WebElement legacyRadio = driver.findElement(By.cssSelector("input[name='user_type'][value='LEGACY']"));
-        if (!legacyRadio.isSelected()) {
-            js.executeScript("arguments[0].click();", legacyRadio);
-        }
-
-        WebElement idElement = wait.until(ExpectedConditions.visibilityOfElementLocated(By.id("username_legacy")));
-        idElement.sendKeys(userId);
-        WebElement passwordElement = driver.findElement(By.id("password_legacy"));
-        passwordElement.sendKeys(userPassword);
-        passwordElement.sendKeys(Keys.RETURN);
-
-        // 로그인 실패는 알림 문구와 무관하게 LoginFailedException으로 통일
-        try {
-            wait.until(ExpectedConditions.urlToBe(STUDY_URL));
-        } catch (UnhandledAlertException e) {
-            String alertText = e.getAlertText();
-            handleAlertAccept(e);
-            throw new LoginFailedException("로그인 실패: " + (alertText == null ? "알림이 발생했습니다." : alertText));
-        } catch (TimeoutException e) {
-            String currentUrl;
-            try {
-                currentUrl = driver.getCurrentUrl();
-            } catch (UnhandledAlertException alertException) {
-                String alertText = alertException.getAlertText();
-                handleAlertAccept(alertException);
-                throw new LoginFailedException("로그인 실패: " + (alertText == null ? "알림이 발생했습니다." : alertText));
-            }
-            throw new LoginFailedException("로그인 실패: 로그인 후 강의실 페이지로 이동하지 않았습니다. (현재 URL: " + currentUrl + ")");
         }
     }
 
@@ -1204,99 +1201,13 @@ public class AutoPlayer {
      */
     private List<String> showLectureSelectionPopup(List<String> lectureTitles, List<String> defaultSelected) throws Exception {
         // Swing UI는 반드시 EDT에서: invokeAndWait + FutureTask로 결과 회수
-        java.util.concurrent.FutureTask<List<String>> task = new java.util.concurrent.FutureTask<>(() -> {
-            Window owner = findMainWindow();
-            JDialog dialog = new JDialog(owner, "수강할 과목 선택", Dialog.ModalityType.APPLICATION_MODAL);
-            dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-
-            List<JCheckBox> checkBoxes = new ArrayList<>();
-            JPanel listPanel = new JPanel();
-            listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
-            listPanel.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-            Color listBackground = UIManager.getColor("List.background");
-            if (listBackground != null) {
-                listPanel.setBackground(listBackground);
-            }
-            for (String title : lectureTitles) {
-                JCheckBox checkBox = new JCheckBox(title);
-                checkBox.setOpaque(false);
-                checkBox.setSelected(defaultSelected.contains(title));
-                checkBoxes.add(checkBox);
-                listPanel.add(checkBox);
-            }
-            JScrollPane scrollPane = new JScrollPane(listPanel);
-            scrollPane.getVerticalScrollBar().setUnitIncrement(16);
-
-            // 전체 선택: 개별 체크 상태에 따라 같이 맞춰 준다
-            JCheckBox selectAllCheckBox = new JCheckBox("전체 선택");
-            Runnable syncSelectAll = () -> {
-                boolean all = !checkBoxes.isEmpty();
-                for (JCheckBox checkBox : checkBoxes) {
-                    all &= checkBox.isSelected();
-                }
-                selectAllCheckBox.setSelected(all);
-            };
-            selectAllCheckBox.addActionListener(e -> {
-                boolean selected = selectAllCheckBox.isSelected();
-                for (JCheckBox checkBox : checkBoxes) {
-                    checkBox.setSelected(selected);
-                }
-            });
-            for (JCheckBox checkBox : checkBoxes) {
-                checkBox.addActionListener(e -> syncSelectAll.run());
-            }
-            syncSelectAll.run();
-
-            boolean[] confirmed = {false};
-            JButton startButton = new JButton("시작");
-            JButton cancelButton = new JButton("취소");
-            startButton.addActionListener(e -> {
-                confirmed[0] = true;
-                dialog.dispose();
-            });
-            cancelButton.addActionListener(e -> dialog.dispose());
-
-            // macOS는 기본 버튼이 오른쪽, Windows는 왼쪽
-            JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-            boolean isMac = System.getProperty("os.name", "").toLowerCase().contains("mac");
-            buttonPanel.add(isMac ? cancelButton : startButton);
-            buttonPanel.add(isMac ? startButton : cancelButton);
-
-            JPanel bottom = new JPanel(new BorderLayout());
-            bottom.add(selectAllCheckBox, BorderLayout.WEST);
-            bottom.add(buttonPanel, BorderLayout.EAST);
-
-            JPanel content = new JPanel(new BorderLayout(0, 10));
-            content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-            content.add(new JLabel("수강할 과목을 체크하세요."), BorderLayout.NORTH);
-            content.add(scrollPane, BorderLayout.CENTER);
-            content.add(bottom, BorderLayout.SOUTH);
-
-            dialog.setContentPane(content);
-            dialog.getRootPane().setDefaultButton(startButton);
-            dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(),
-                    KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
-            dialog.setSize(420, 360);
-            dialog.setMinimumSize(new java.awt.Dimension(320, 240));
-            dialog.setLocationRelativeTo(owner);
-            dialog.setVisible(true); // 모달: 닫힐 때까지 대기
-
-            if (!confirmed[0]) {
-                return null;
-            }
-            List<String> selected = new ArrayList<>();
-            for (JCheckBox checkBox : checkBoxes) {
-                if (checkBox.isSelected()) {
-                    selected.add(checkBox.getText().trim());
-                }
-            }
-            return selected;
-        });
+        java.util.concurrent.FutureTask<List<String>> task = new java.util.concurrent.FutureTask<>(
+                () -> LectureSelectionDialog.choose(findMainWindow(), lectureTitles, defaultSelected));
         SwingUtilities.invokeAndWait(task);
         return task.get();
     }
 
-    // 과목 선택 창의 부모로 쓸 메인 창 (없으면 null)
+    // 과목 선택·추가 인증 창의 부모로 쓸 메인 창 (없으면 null)
     private static Window findMainWindow() {
         for (Frame frame : Frame.getFrames()) {
             if (frame.isVisible()) {
