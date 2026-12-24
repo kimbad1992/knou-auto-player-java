@@ -5,7 +5,7 @@
 <p align="center">
   <img src="docs/images/run.gif" width="400" alt="과목을 고르고 영상 세 개를 다 볼 때까지의 화면">
 </p>
-<p align="center"><sub>모의 사이트에서 빠르게 돌린 화면입니다. 과목과 시간은 예시입니다.</sub></p>
+<p align="center"><sub>예시 과목으로 수강 과정을 빠르게 보여 주는 화면입니다.</sub></p>
 
 | 과목 고르기 | 끝난 뒤 | 설정 |
 | :---: | :---: | :---: |
