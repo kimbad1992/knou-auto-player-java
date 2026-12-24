@@ -90,6 +90,9 @@ public class Card extends JPanel {
         detail.setMinimumSize(new Dimension(0, detail.getPreferredSize().height));
         toggle.getAccessibleContext().setAccessibleName(label);
         toggle.getAccessibleContext().setAccessibleDescription(description);
+        // 스위치를 잠그면 이름도 흐리게 해서 누를 수 없음을 보인다
+        toggle.addPropertyChangeListener("enabled",
+                e -> name.setForeground(toggle.isEnabled() ? Theme.INK : Theme.MUTED));
 
         JPanel text = new JPanel();
         text.setOpaque(false);
@@ -114,6 +117,8 @@ public class Card extends JPanel {
             }
         });
         row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        toggle.addPropertyChangeListener("enabled", e -> row.setCursor(
+                Cursor.getPredefinedCursor(toggle.isEnabled() ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR)));
         return row;
     }
 

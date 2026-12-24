@@ -1,0 +1,282 @@
+package org.knouauto.ui;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.knouauto.AutoPlayer;
+import org.knouauto.GUI;
+import org.knouauto.logger.ColorLogger;
+import org.knouauto.model.RunResult;
+import org.knouauto.settings.AutoLoginStore;
+import org.openqa.selenium.JavascriptExecutor;
+import org.openqa.selenium.WebElement;
+
+import javax.swing.JCheckBox;
+import javax.swing.JLabel;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.prefs.Preferences;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.knouauto.ui.UiTestSupport.field;
+import static org.knouauto.ui.UiTestSupport.invoke;
+import static org.knouauto.ui.UiTestSupport.onEdt;
+import static org.knouauto.ui.UiTestSupport.setField;
+import static org.knouauto.ui.UiTestSupport.text;
+
+/** 메인 창이 지금 상태를 사실대로 알려 주는지. (창은 띄우지 않고, 학교 사이트에도 접속하지 않는다) */
+class MainWindowStatusTest {
+
+    private static final List<String> OPTIONS = List.of("headlessCheckBox", "muteAudioCheckBox",
+            "overLimitCheckBox", "skipLecturePopupCheckBox");
+
+    private GUI gui;
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        UiTestSupport.prepare();
+    }
+
+    @BeforeEach
+    void open() throws Exception {
+        Preferences.userNodeForPackage(AutoLoginStore.class).clear();
+        reopen();
+        onEdt(() -> {
+            text(gui, "userIdField").setText("tester01");
+            text(gui, "passwordField").setText("mock-pass-1!");
+        });
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        onEdt(() -> gui.dispose());
+    }
+
+    // ---------------------------------------------------------------- 1·2. 끝난 결과
+
+    @Test
+    void failureStaysOnDockAfterRun() throws Exception {
+        finishRun(4, 1);
+        assertEquals("영상 1개를 보지 못했습니다", label("statusLabel"));
+        assertTrue(label("detailLabel").startsWith("5개 중 4개 시청"), label("detailLabel"));
+        assertFalse(logText().contains("모두 시청"), logText());
+    }
+
+    @Test
+    void completionStaysOnDockAfterRun() throws Exception {
+        finishRun(4, 0);
+        assertEquals("영상을 모두 시청했습니다", label("statusLabel"));
+        assertTrue(label("detailLabel").startsWith("4개 시청"), label("detailLabel"));
+    }
+
+    @Test
+    void resultStaysUntilNextStartAndMatchesLog() throws Exception {
+        finishRun(4, 1);
+        assertTrue(logText().strip().endsWith("영상 1개를 보지 못했습니다 · 5개 중 4개 시청 · 1시간 52분"), logText());
+
+        // 비밀번호를 지우면 시작할 수 없는 까닭이 먼저고, 다시 채우면 결과가 돌아온다
+        onEdt(() -> text(gui, "passwordField").setText(""));
+        assertEquals("아이디와 비밀번호를 입력해 주세요", label("detailLabel"));
+        onEdt(() -> text(gui, "passwordField").setText("mock-pass-1!"));
+        assertEquals("영상 1개를 보지 못했습니다", label("statusLabel"));
+    }
+
+    @Test
+    void failedLoginPointsToLogOnlyOnDock() throws Exception {
+        AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
+        invoke(autoPlayer, "endByProblem", String.class, "로그인하지 못해 종료했습니다");
+        finishRun(0, 0);
+        assertEquals("로그인하지 못해 종료했습니다", label("statusLabel"));
+        assertEquals("기록에서 까닭을 확인해 주세요", label("detailLabel"));
+        assertFalse(logText().contains("기록에서"), logText());
+    }
+
+    @Test
+    void rejectedAccountTakesPriorityOverResult() throws Exception {
+        onEdt(() -> setField(gui, "loginRejected", true));
+        AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
+        invoke(autoPlayer, "endByProblem", String.class, "로그인하지 못해 종료했습니다");
+        finishRun(0, 0);
+        assertEquals("아이디와 비밀번호를 확인해 주세요", label("detailLabel"));
+
+        // 고치기 시작하면 지난 실패가 다시 나오지 않는다
+        onEdt(() -> text(gui, "passwordField").setText("mock-pass-2!"));
+        assertEquals("대기 중", label("statusLabel"));
+    }
+
+    // ---------------------------------------------------------------- 3. 진행 막대
+
+    @Test
+    void progressIsFullWhenVideoReachesItsGoal() throws Exception {
+        onEdt(() -> invoke(gui, "setRunning", boolean.class, true));
+        // 길이 2초짜리 영상이 계속 재생되는 플레이어. 60%인 1.2초를 재생하면 다음 영상으로 넘어간다
+        JavascriptExecutor player = (JavascriptExecutor) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{JavascriptExecutor.class}, (proxy, method, args) ->
+                        ((String) args[0]).contains("jwplayer") ? List.of("playing", 1.0, 2.0) : Boolean.FALSE);
+        AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
+        setField(autoPlayer, "js", player);
+
+        Method watch = AutoPlayer.class.getDeclaredMethod("watchingVideo", String.class, WebElement.class, long.class);
+        watch.setAccessible(true);
+        assertEquals(null, watch.invoke(autoPlayer, "과목 :: 1강", null, -1L));
+
+        onEdt(() -> {
+        });
+        assertEquals("100%", label("percentLabel"));
+        setField(autoPlayer, "isPlayingVideo", false);
+    }
+
+    // ---------------------------------------------------------------- 4. 수강 방식 저장
+
+    @Test
+    void optionsAreKeptWithoutAutoLogin() throws Exception {
+        onEdt(() -> {
+            option("muteAudioCheckBox").doClick(0);
+            option("skipLecturePopupCheckBox").doClick(0);
+        });
+        reopen();
+        assertFalse(option("muteAudioCheckBox").isSelected(), "음소거를 껐다");
+        assertTrue(option("skipLecturePopupCheckBox").isSelected(), "이전 선택으로 바로 시작을 켰다");
+        assertTrue(option("headlessCheckBox").isSelected(), "건드리지 않은 것은 처음 값");
+        assertFalse(option("autoLoginCheckBox").isSelected(), "자동 로그인은 켜지지 않는다");
+    }
+
+    @Test
+    void turningOffAutoLoginKeepsOptions() throws Exception {
+        onEdt(() -> {
+            option("muteAudioCheckBox").doClick(0);
+            option("autoLoginCheckBox").doClick(0);
+            option("autoLoginCheckBox").doClick(0);
+        });
+        reopen();
+        assertFalse(option("muteAudioCheckBox").isSelected());
+    }
+
+    // 전에 자동 로그인을 쓰던 사람의 설정은 그대로 읽는다. (저장하는 이름이 바뀌지 않았다)
+    @Test
+    void optionsSavedByOlderVersionAreRead() throws Exception {
+        Preferences prefs = Preferences.userNodeForPackage(AutoLoginStore.class);
+        prefs.putBoolean("autoLogin", true);
+        prefs.put("userId", "tester01");
+        prefs.putBoolean("headless", false);
+        prefs.putBoolean("muteAudio", true);
+        prefs.putBoolean("overLimit", false);
+        prefs.putBoolean("skipLecturePopup", true);
+        reopen();
+        assertFalse(option("headlessCheckBox").isSelected());
+        assertTrue(option("muteAudioCheckBox").isSelected());
+        assertFalse(option("overLimitCheckBox").isSelected());
+        assertTrue(option("skipLecturePopupCheckBox").isSelected());
+        assertEquals("tester01", new AutoLoginStore().loadUserId().orElseThrow());
+    }
+
+    // ---------------------------------------------------------------- 5. 수강 중의 스위치
+
+    @Test
+    void optionsAreLockedWhileRunning() throws Exception {
+        onEdt(() -> invoke(gui, "setRunning", boolean.class, true));
+        for (String name : OPTIONS) {
+            assertFalse(option(name).isEnabled(), name);
+        }
+        assertTrue(((JLabel) field(gui, "optionsLockedLabel")).isVisible());
+        assertTrue(option("autoLoginCheckBox").isEnabled(), "자동 로그인은 수강 중에도 끌 수 있다");
+        onEdt(() -> invoke(gui, "setRunning", boolean.class, false));
+        assertFalse(((JLabel) field(gui, "optionsLockedLabel")).isVisible());
+        for (String name : OPTIONS) {
+            assertTrue(option(name).isEnabled(), name);
+        }
+    }
+
+    // 로그인한 뒤에 켜면 기다릴 로그인이 없으므로 바로 저장한다. (OS 자격 증명 저장소는 건드리지 않는다)
+    @Test
+    void autoLoginTurnedOnAfterLoginIsSavedAtOnce() throws Exception {
+        List<String> saved = new ArrayList<>();
+        setField(gui, "autoLoginStore", new AutoLoginStore() {
+            @Override
+            public void save(String userId, String password) {
+                saved.add(userId);
+            }
+        });
+        onEdt(() -> option("autoLoginCheckBox").doClick(0));
+        assertEquals(List.of(), saved, "아직 로그인하지 않았다");
+        onEdt(() -> {
+            option("autoLoginCheckBox").doClick(0);
+            invoke(gui, "setRunning", boolean.class, true);
+            setField(gui, "loggedIn", true);
+            option("autoLoginCheckBox").doClick(0);
+        });
+        assertEquals(List.of("tester01"), saved);
+    }
+
+    // ---------------------------------------------------------------- 6. 과목 고르기의 체크 표시
+
+    @Test
+    void onlySelectedLectureShowsCheckMark() {
+        assertTrue(hasCheckMark(true), "고른 과목");
+        assertFalse(hasCheckMark(false), "고르지 않은 과목");
+    }
+
+    // 체크 표시가 꺾이는 자리에 흰 선이 있는지 본다
+    private static boolean hasCheckMark(boolean selected) {
+        JCheckBox box = new JCheckBox();
+        box.setSelected(selected);
+        CheckIcon icon = new CheckIcon();
+        int scale = 4;
+        BufferedImage image = new BufferedImage(icon.getIconWidth() * scale, icon.getIconHeight() * scale,
+                BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        g.setColor(Color.GREEN);
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
+        g.scale(scale, scale);
+        icon.paintIcon(box, g, 0, 0);
+        g.dispose();
+        return image.getRGB(Math.round(image.getWidth() * 0.44f), Math.round(image.getHeight() * 0.66f))
+                == Color.WHITE.getRGB();
+    }
+
+    // ---------------------------------------------------------------- 도우미
+
+    private void reopen() throws Exception {
+        onEdt(() -> {
+            if (gui != null) {
+                gui.dispose();
+            }
+            gui = new GUI();
+        });
+    }
+
+    // 영상을 이만큼 보고(실패하고) 끝난 실행을 흉내 낸다
+    private void finishRun(int watched, int failed) throws Exception {
+        AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
+        onEdt(() -> invoke(gui, "setRunning", boolean.class, true));
+        setField(autoPlayer, "watchedThisRun", watched);
+        setField(autoPlayer, "failedThisRun", failed);
+        setField(autoPlayer, "runStartedAt", System.currentTimeMillis() - 6_720_000L);
+        Method summarize = AutoPlayer.class.getDeclaredMethod("logRunSummary", boolean.class);
+        summarize.setAccessible(true);
+        Object result = summarize.invoke(autoPlayer, false);
+        onEdt(() -> invoke(gui, "onStopped", RunResult.class, result));
+        onEdt(() -> {
+        });
+    }
+
+    private JCheckBox option(String name) throws Exception {
+        return (JCheckBox) field(gui, name);
+    }
+
+    private String label(String name) throws Exception {
+        return ((JLabel) field(gui, name)).getText();
+    }
+
+    private String logText() throws Exception {
+        return ((ColorLogger) field(gui, "log")).getText();
+    }
+}

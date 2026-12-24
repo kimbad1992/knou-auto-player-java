@@ -3,6 +3,7 @@ package org.knouauto;
 import com.formdev.flatlaf.ui.FlatUIUtils;
 import org.knouauto.logger.ColorLogger;
 import org.knouauto.login.LoginFailedException;
+import org.knouauto.model.RunResult;
 import org.knouauto.settings.AutoLoginStore;
 import org.knouauto.ui.AppIcon;
 import org.knouauto.ui.Card;
@@ -41,8 +42,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     private static final String DETAIL_READY = "시작할 준비가 되었습니다";
     private static final String STATUS_REJECTED = "로그인하지 못했습니다";
     private static final String DETAIL_REJECTED = "아이디와 비밀번호를 확인해 주세요";
+    private static final String DETAIL_SEE_LOG = "기록에서 까닭을 확인해 주세요";
     private static final String START_TEXT = "수강 시작";
     private static final String STOP_TEXT = "수강 중지";
+    private static final String OPTIONS_LOCKED = "수강을 중지하면 바꿀 수 있습니다";
 
     // 화면 두 가지: 설정(계정·수강 방식)과 기록
     private static final String PAGE_SETTINGS = "settings";
@@ -70,6 +73,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     private JCheckBox overLimitCheckBox;
     private JCheckBox autoLoginCheckBox;
     private JCheckBox skipLecturePopupCheckBox;
+    private JLabel optionsLockedLabel;
     private SegmentedControl pageChoice;
     private JButton optionSummary;
     private FadingPages pages;
@@ -91,6 +95,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     private boolean running = false;
     // 사이트가 아이디/비밀번호를 거부했다: 정리가 끝나면 설정 화면에서 알리고, 고치거나 다시 시작할 때까지 유지한다
     private boolean loginRejected = false;
+    // 이번 실행에서 로그인에 성공했다
+    private boolean loggedIn = false;
+    // 마지막 실행의 결과. 다시 시작할 때까지 아래 판에 남긴다 (실행한 적이 없으면 null)
+    private RunResult lastResult;
     // 창 닫기에서 "중지하고 종료"를 고른 경우: 정리가 끝나면 종료
     private boolean exitAfterStop = false;
 
@@ -117,6 +125,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
                 Math.min(packed.height, MINIMUM_HEIGHT)));
         restoreWindowBounds(packed);
 
+        loadOptions();
         updateStartButtonState();
         // 임시 폴더에 쓸 수 없으면 자동 시작해도 실패하므로 안내만 하고 건너뛴다
         boolean writable = checkWritableEnvironment();
@@ -195,7 +204,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         overLimitCheckBox = new ToggleSwitch();
         autoLoginCheckBox = new ToggleSwitch();
         skipLecturePopupCheckBox = new ToggleSwitch();
-        // 처음에는 가장 흔히 쓰는 방식을 켜 둔다. (저장된 설정이 있으면 그 값으로 바뀐다)
+        // 처음에는 가장 흔히 쓰는 방식을 켜 둔다. (바꾼 적이 있으면 loadOptions에서 그 값으로 바뀐다)
         headlessCheckBox.setSelected(true);
         muteAudioCheckBox.setSelected(true);
         overLimitCheckBox.setSelected(true);
@@ -218,8 +227,14 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
 
         JPanel body = Theme.clear(new ScrollBody());
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        addStacked(body, section("계정", account), SECTION_GAP);
-        addStacked(body, section("수강 방식", options), 0);
+        optionsLockedLabel = Theme.muted(OPTIONS_LOCKED);
+        optionsLockedLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 4));
+        optionsLockedLabel.setVisible(false);
+        addStacked(body, section(sectionLabel("계정"), account), SECTION_GAP);
+        JPanel optionsHeading = Theme.clear(new JPanel(new BorderLayout()));
+        optionsHeading.add(sectionLabel("수강 방식"), BorderLayout.WEST);
+        optionsHeading.add(optionsLockedLabel, BorderLayout.EAST);
+        addStacked(body, section(optionsHeading, options), 0);
 
         return new FadeScrollPane(body);
     }
@@ -233,9 +248,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     }
 
     // 작은 제목 아래에 카드
-    private JPanel section(String title, JComponent body) {
+    private JPanel section(JComponent heading, JComponent body) {
         JPanel panel = Theme.clear(new JPanel(new BorderLayout(0, HEADING_GAP)));
-        panel.add(sectionLabel(title), BorderLayout.NORTH);
+        panel.add(heading, BorderLayout.NORTH);
         panel.add(body, BorderLayout.CENTER);
         return panel;
     }
@@ -492,9 +507,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
             }
         });
 
-        for (JCheckBox option : List.of(headlessCheckBox, muteAudioCheckBox, overLimitCheckBox,
-                skipLecturePopupCheckBox)) {
+        for (JCheckBox option : options()) {
             option.addItemListener(e -> updateOptionSummary());
+            // 자동 로그인을 쓰지 않아도 다음에 켤 때 그대로이도록 바꾸는 즉시 저장
+            option.addActionListener(e -> saveOptions());
         }
         updateOptionSummary();
 
@@ -520,7 +536,12 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         // 사용자가 직접 체크를 해제하면 저장된 자동 로그인 정보를 바로 삭제
         autoLoginCheckBox.addActionListener(e -> {
             if (autoLoginCheckBox.isSelected()) {
-                log.info("자동 로그인: 로그인에 성공하면 아이디와 비밀번호를 저장합니다.");
+                if (loggedIn) {
+                    // 이미 로그인한 뒤에 켰으면 기다릴 로그인이 없으므로 바로 저장 (실행 중에는 입력란이 잠겨 있다)
+                    saveAutoLogin(userIdField.getText().trim(), new String(passwordField.getPassword()));
+                } else {
+                    log.info("자동 로그인: 로그인에 성공하면 아이디와 비밀번호를 저장합니다.");
+                }
                 return;
             }
             try {
@@ -560,9 +581,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         startedByAutoLogin = false;
 
         // 자동 로그인 정보는 로그인에 성공했을 때만 저장
-        AutoLoginStore.Settings settings = new AutoLoginStore.Settings(
-                userId, enableHeadless, muteAudio, overLimit, skipLecturePopup);
-        autoPlayer.setLoginSuccessCallback(() -> saveAutoLogin(settings, userPassword));
+        autoPlayer.setLoginSuccessCallback(() -> {
+            loggedIn = true;
+            saveAutoLogin(userId, userPassword);
+        });
         // 사이트가 아이디/비밀번호를 거부하면 설정 화면에서 알리고, 저장된 정보로 시작한 경우에는 자동 로그인을 해제한다.
         // 추가 인증을 취소했거나 사이트 응답이 없었던 경우는 저장된 정보를 그대로 둔다.
         autoPlayer.setLoginFailureCallback(reason -> {
@@ -577,6 +599,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         autoPlayer.setLectureSelectionCallback(this::saveSelectedLectures);
 
         clearAccountError();
+        lastResult = null;
+        loggedIn = false;
         setRunning(true);
         showBusy("시작하는 중");
         // 시작하면 진행 상황이 쌓이는 기록 화면을 보여 준다
@@ -594,7 +618,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     }
 
     // AutoPlayer 작업이 끝나면(정상 종료·중지·오류) 호출
-    private void onStopped() {
+    private void onStopped(RunResult result) {
+        lastResult = result;
+        loggedIn = false;
         setRunning(false);
         progressBar.setIndeterminate(false);
         progressBar.setValue(0);
@@ -617,9 +643,11 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         // 실행 중에는 Enter로 중지되지 않도록 기본 버튼 해제 (중지 버튼은 회색으로 보인다)
         getRootPane().setDefaultButton(running ? null : startButton);
         Theme.fadeWhenDisabled(startButton, !running);
-        // 실행 중에는 시작 시점의 아이디/비밀번호가 쓰이므로 입력란만 잠근다
+        // 실행 중에는 시작 시점의 아이디/비밀번호와 수강 방식이 쓰이므로 바꿀 수 없게 잠근다
         userIdField.setEnabled(!running);
         passwordField.setEnabled(!running);
+        options().forEach(option -> option.setEnabled(!running));
+        optionsLockedLabel.setVisible(running);
     }
 
     private void onAccountEdited() {
@@ -628,6 +656,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     }
 
     // 아이디/비밀번호가 비어 있으면 시작 불가. 무엇이 필요한지는 아래 판에 적는다. 실행 중에는 중지 버튼으로 항상 활성.
+    // 실행한 적이 있으면 그 결과를 다시 시작할 때까지 보여 준다.
     private void updateStartButtonState() {
         if (running) {
             return;
@@ -638,6 +667,12 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
             statusLabel.setForeground(Theme.BAD);
             statusLabel.setText(STATUS_REJECTED);
             detailLabel.setText(DETAIL_REJECTED);
+        } else if (filled && lastResult != null) {
+            statusLabel.setForeground(lastResult.problem() ? Theme.BAD : Theme.INK);
+            statusLabel.setText(lastResult.headline());
+            // 빈 줄이어도 높이는 유지한다
+            detailLabel.setText(!lastResult.detail().isEmpty() ? lastResult.detail()
+                    : lastResult.problem() ? DETAIL_SEE_LOG : " ");
         } else {
             statusLabel.setForeground(Theme.INK);
             statusLabel.setText(STATUS_IDLE);
@@ -649,6 +684,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     // 로그인이 거부된 경우: 설정 화면으로 돌아가 입력란을 붉게 표시하고 비밀번호부터 고칠 수 있게 한다
     private void showAccountError() {
         loginRejected = true;
+        // 무엇을 고칠지 알려 주는 것이 먼저다. 입력을 고친 뒤에 지난 실패가 다시 나오지 않게 한다
+        lastResult = null;
         userIdField.putClientProperty("JComponent.outline", "error");
         passwordField.putClientProperty("JComponent.outline", "error");
         updateStartButtonState();
@@ -686,14 +723,15 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
     }
 
     @Override
-    public void onProgress(String title, String elapsedTime, String totalTime, double percent) {
+    public void onProgress(String title, String timeLeft, double percent) {
         if (!running) {
             return;
         }
-        int value = (int) Math.max(0, Math.min(100, Math.round(percent)));
+        // 다 채우기 전에 100%로 보이지 않게 내린다
+        int value = (int) Math.max(0, Math.min(100, Math.floor(percent)));
         statusLabel.setForeground(Theme.INK);
         statusLabel.setText(title.replace(" :: ", " · "));
-        detailLabel.setText(elapsedTime + " / " + totalTime);
+        detailLabel.setText(timeLeft + " 남음");
         percentLabel.setText(value + "%");
         progressBar.setIndeterminate(false);
         progressBar.setValue(value);
@@ -864,25 +902,49 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         }
     }
 
+    // ---------------------------------------------------------------- 수강 방식
+
+    private List<JCheckBox> options() {
+        return List.of(headlessCheckBox, muteAudioCheckBox, overLimitCheckBox, skipLecturePopupCheckBox);
+    }
+
+    private AutoLoginStore.Options selectedOptions() {
+        return new AutoLoginStore.Options(headlessCheckBox.isSelected(), muteAudioCheckBox.isSelected(),
+                overLimitCheckBox.isSelected(), skipLecturePopupCheckBox.isSelected());
+    }
+
+    // 전에 바꾼 값이 있으면 그 값으로, 없으면 지금 화면의 처음 값 그대로
+    private void loadOptions() {
+        AutoLoginStore.Options saved = autoLoginStore.loadOptions(selectedOptions());
+        headlessCheckBox.setSelected(saved.headless());
+        muteAudioCheckBox.setSelected(saved.muteAudio());
+        overLimitCheckBox.setSelected(saved.overLimit());
+        skipLecturePopupCheckBox.setSelected(saved.skipLecturePopup());
+    }
+
+    private void saveOptions() {
+        try {
+            autoLoginStore.saveOptions(selectedOptions());
+        } catch (Exception e) {
+            log.error("수강 방식을 저장하지 못했습니다: " + e.getMessage());
+        }
+    }
+
     // ---------------------------------------------------------------- 자동 로그인
 
     // 저장된 자동 로그인 정보가 있으면 입력란을 채우고 바로 시작
     private void loadAutoLogin() {
-        Optional<AutoLoginStore.Settings> saved = autoLoginStore.load();
+        Optional<String> saved = autoLoginStore.loadUserId();
         if (saved.isEmpty()) {
             return;
         }
 
-        AutoLoginStore.Settings settings = saved.get();
-        userIdField.setText(settings.userId());
-        headlessCheckBox.setSelected(settings.headless());
-        muteAudioCheckBox.setSelected(settings.muteAudio());
-        overLimitCheckBox.setSelected(settings.overLimit());
-        skipLecturePopupCheckBox.setSelected(settings.skipLecturePopup());
+        String userId = saved.get();
+        userIdField.setText(userId);
         autoLoginCheckBox.setSelected(true);
 
         try {
-            passwordField.setText(autoLoginStore.loadPassword(settings.userId()));
+            passwordField.setText(autoLoginStore.loadPassword(userId));
         } catch (Exception e) {
             log.error("저장된 비밀번호를 불러오지 못했습니다: " + e.getMessage());
             return;
@@ -916,12 +978,12 @@ public class GUI extends JFrame implements ColorLogger.StatusListener {
         }
     }
 
-    private void saveAutoLogin(AutoLoginStore.Settings settings, String password) {
+    private void saveAutoLogin(String userId, String password) {
         if (!autoLoginCheckBox.isSelected()) {
             return;
         }
         try {
-            autoLoginStore.save(settings, password);
+            autoLoginStore.save(userId, password);
             log.info("자동 로그인 정보를 저장했습니다.");
         } catch (Exception e) {
             log.error("자동 로그인 정보 저장 실패: " + e.getMessage());

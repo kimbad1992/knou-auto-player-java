@@ -8,6 +8,7 @@ import org.knouauto.login.KnouLogin;
 import org.knouauto.login.LoginFailedException;
 import org.knouauto.model.Exam;
 import org.knouauto.model.Lecture;
+import org.knouauto.model.RunResult;
 import org.knouauto.model.Video;
 import org.knouauto.settings.BrowserProfile;
 import org.knouauto.ui.LectureSelectionDialog;
@@ -57,7 +58,7 @@ public class AutoPlayer {
     private JavascriptExecutor js;
     private SwingWorker<Void, String> worker;
     private String mainWindowHandle;
-    private Runnable stopCallback;
+    private Consumer<RunResult> stopCallback;
     private Runnable loginSuccessCallback;
     private Consumer<LoginFailedException.Reason> loginFailureCallback;
     private Consumer<List<String>> lectureSelectionCallback;
@@ -74,8 +75,11 @@ public class AutoPlayer {
     // 이번 실행 요약용
     private int watchedThisRun = 0;
     private int failedThisRun = 0;
+    private int skippedThisRun = 0;
+    private int unconfirmedThisRun = 0;   // 기준까지 봤지만 학습 종료를 확인하지 못한 영상
     private boolean limitHit = false;
     private String stopReason;   // null이면 정상 종료
+    private boolean stoppedByProblem = false;
     private long runStartedAt;
 
     public AutoPlayer(ColorLogger log) {
@@ -85,7 +89,8 @@ public class AutoPlayer {
         Runtime.getRuntime().addShutdownHook(new Thread(this::quitDriver, "quit-browser"));
     }
 
-    public void setStopCallback (Runnable stopCallback) {
+    // 정상 종료·중지·오류로 실행이 끝나면 결과와 함께 호출
+    public void setStopCallback(Consumer<RunResult> stopCallback) {
         this.stopCallback = stopCallback;
     }
 
@@ -115,8 +120,11 @@ public class AutoPlayer {
                 try {
                     watchedThisRun = 0;
                     failedThisRun = 0;
+                    skippedThisRun = 0;
+                    unconfirmedThisRun = 0;
                     limitHit = false;
                     stopReason = null;
+                    stoppedByProblem = false;
                     expandClickedAt.clear();
                     runStartedAt = System.currentTimeMillis();
                     doOverLimit = overLimit;
@@ -138,7 +146,7 @@ public class AutoPlayer {
                         stopReason = "추가 인증을 취소해 종료했습니다";
                     } else {
                         log.error(e.getMessage());
-                        stopReason = "로그인하지 못해 종료했습니다";
+                        endByProblem("로그인하지 못해 종료했습니다");
                     }
                     if (loginFailureCallback != null) {
                         SwingUtilities.invokeLater(() -> loginFailureCallback.accept(reason));
@@ -146,22 +154,22 @@ public class AutoPlayer {
                 } catch (UnhandledAlertException e) {
                     String alertText = e.getAlertText();
                     log.error("사이트 알림: " + (alertText == null ? e.getMessage() : alertText));
-                    stopReason = "오류로 종료했습니다";
+                    endByProblem("오류로 종료했습니다");
                 } catch (Exception e) {
                     if (isCancelled()) {
                         stopReason = "중지했습니다";
                     } else {
                         log.error("오류: " + e.getMessage());
                         logRootCause(e);
-                        stopReason = "오류로 종료했습니다";
+                        endByProblem("오류로 종료했습니다");
                     }
                 } finally {
                     cleanup();
-                    logRunSummary(isCancelled());
+                    RunResult result = logRunSummary(isCancelled());
 
-                    // 버튼 상태를 초기화하는 작업을 finally 블록에서 수행
+                    // 버튼 상태를 초기화하고 결과를 보여 주는 작업을 finally 블록에서 수행
                     if (stopCallback != null) {
-                        SwingUtilities.invokeLater(stopCallback);
+                        SwingUtilities.invokeLater(() -> stopCallback.accept(result));
                     }
                 }
                 return null;
@@ -251,6 +259,11 @@ public class AutoPlayer {
         if (worker != null && !worker.isDone()) {
             worker.cancel(true); // 작업 취소
         }
+    }
+
+    private void endByProblem(String reason) {
+        stopReason = reason;
+        stoppedByProblem = true;
     }
 
     // Selenium 예외는 겉 메시지만으로 원인을 알기 어려우므로(예: Selenium Manager 준비 실패) 가장 안쪽 원인을 한 줄 더 남긴다
@@ -369,7 +382,7 @@ public class AutoPlayer {
             }
         } catch (Exception e) {
             log.error("강의 목록을 불러오지 못했습니다: " + e.getMessage());
-            stopReason = "오류로 종료했습니다";
+            endByProblem("오류로 종료했습니다");
         }
 
         return lectureList;
@@ -439,6 +452,7 @@ public class AutoPlayer {
                         && video.getStudiedMinutes() >= video.getLengthMinutes() * VIDEO_ELAPSE_PERCENT / 100.0 + 1) {
                     log.info("· " + label + " · 이미 " + video.getStudiedMinutes() + "분 / " + video.getLengthMinutes()
                             + "분 학습했지만 수강완료가 아니라 건너뜁니다. (기준이 " + VIDEO_ELAPSE_PERCENT + "%보다 높은 과목으로 보임)");
+                    skippedThisRun++;
                     continue;
                 }
 
@@ -511,7 +525,8 @@ public class AutoPlayer {
                     watchedThisRun++;
                     String done = "✓ " + label + " · " + formatDuration(System.currentTimeMillis() - videoStartedAt);
                     if (!ended) {
-                        done += " (학습 종료 처리는 실패)";
+                        unconfirmedThisRun++;
+                        done += " (학습 종료는 확인하지 못했습니다)";
                     }
                     log.success(done);
                 } catch (InterruptedException e) {
@@ -795,8 +810,10 @@ public class AutoPlayer {
                     remainingLogged = true;
                 }
                 long studiedMillis = alreadyMillis + playedMillis;
-                double percent = studiedMillis / 10.0 / state.duration();
-                log.progress(title, formatClock(studiedMillis / 1000), formatClock((long) state.duration()), percent);
+                // 영상 길이가 아니라 다음 영상으로 넘어가는 기준까지를 센다 (막대가 다 차면 넘어간다)
+                long leftMillis = Math.max(0, targetMillis - studiedMillis);
+                double percent = studiedMillis * 100.0 / targetMillis;
+                log.progress(title, formatClock((leftMillis + 999) / 1000), percent);
                 if (studiedMillis >= targetMillis) {
                     // 학습 종료(endVideo)까지는 재생 중으로 둔다
                     return null;
@@ -928,36 +945,30 @@ public class AutoPlayer {
         return false;
     }
 
-    // 실행이 끝날 때 한 줄 요약
-    private void logRunSummary(boolean cancelled) {
-        String reason;
+    // 실행이 끝날 때 한 줄 요약. 같은 결과를 아래 판에도 보여 준다
+    private RunResult logRunSummary(boolean cancelled) {
+        RunResult.Counts counts = new RunResult.Counts(
+                watchedThisRun, failedThisRun, skippedThisRun, unconfirmedThisRun);
+        String duration = formatDuration(System.currentTimeMillis() - runStartedAt);
+        RunResult result;
         if (cancelled) {
-            reason = "중지했습니다";
+            result = RunResult.endedEarly("중지했습니다", false, counts, duration);
         } else if (stopReason != null) {
-            reason = stopReason;
+            result = RunResult.endedEarly(stopReason, stoppedByProblem, counts, duration);
         } else if (limitHit) {
-            reason = "일일 수강 한도에 도달해 종료했습니다";
-        } else if (watchedThisRun == 0 && failedThisRun == 0) {
-            reason = "볼 영상이 없어 종료했습니다";
+            result = RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, counts, duration);
         } else {
-            reason = "선택한 과목의 영상을 모두 시청했습니다";
+            result = RunResult.finished(counts, duration);
         }
 
-        StringBuilder summary = new StringBuilder(reason);
-        if (watchedThisRun > 0 || failedThisRun > 0) {
-            summary.append(" · 시청 ").append(watchedThisRun).append("개");
-            if (failedThisRun > 0) {
-                summary.append(", 실패 ").append(failedThisRun).append("개");
-            }
-            summary.append(" · ").append(formatDuration(System.currentTimeMillis() - runStartedAt));
-        }
-
-        boolean finishedAll = !cancelled && stopReason == null && !limitHit && watchedThisRun > 0 && failedThisRun == 0;
-        if (finishedAll) {
-            log.success(summary.toString());
+        if (result.problem()) {
+            log.error(result.logLine());
+        } else if (!cancelled && stopReason == null && !limitHit && watchedThisRun > 0 && skippedThisRun == 0) {
+            log.success(result.logLine());
         } else {
-            log.info(summary.toString());
+            log.info(result.logLine());
         }
+        return result;
     }
 
     private static String formatDuration(long millis) {

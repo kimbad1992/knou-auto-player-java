@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.knouauto.GUI;
 import org.knouauto.logger.ColorLogger;
+import org.knouauto.model.RunResult;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -97,13 +98,27 @@ class UiSnapshotTest {
                 snapshot(gui, "main-preparing");
                 assertNothingClipped(gui, "기록 화면 (준비 중)");
 
-                gui.onProgress("데이터베이스시스템 :: 7강. 정규화", "18:24", "43:10", 42.6);
+                gui.onProgress("데이터베이스시스템 :: 7강. 정규화", "07:30", 71.0);
                 gui.validate();
                 snapshot(gui, "main-running");
                 assertNothingClipped(gui, "기록 화면 (수강 중)");
 
+                // 수강 중의 설정 화면: 수강 방식이 잠긴다
+                invoke(gui, "showPage", String.class, "settings");
+                gui.validate();
+                snapshot(gui, "main-options-locked");
+                assertNothingClipped(gui, "설정 화면 (수강 중)");
+
+                // 끝난 뒤: 결과가 아래 판에 남는다
+                invoke(gui, "showPage", String.class, "log");
+                invoke(gui, "onStopped", RunResult.class,
+                        RunResult.finished(new RunResult.Counts(4, 1, 0, 0), "1시간 52분"));
+                gui.validate();
+                snapshot(gui, "main-finished-with-failure");
+                assertNothingClipped(gui, "기록 화면 (끝난 뒤)");
+                assertResultsFit(gui);
+
                 // 가장 작게 줄였을 때: 설정 화면은 스크롤된다
-                invoke(gui, "onStopped");
                 invoke(gui, "showPage", String.class, "settings");
                 gui.setSize(gui.getMinimumSize());
                 gui.validate();
@@ -170,6 +185,23 @@ class UiSnapshotTest {
     }
 
     // ---------------------------------------------------------------- 도우미
+
+    // 끝난 결과는 어느 것이든 처음 창 크기에서 말줄임표 없이 보여야 한다
+    private static void assertResultsFit(GUI gui) throws Exception {
+        RunResult.Counts many = new RunResult.Counts(98, 12, 0, 0);
+        for (RunResult result : List.of(
+                RunResult.finished(new RunResult.Counts(98, 0, 0, 12), "12시간 52분"),
+                RunResult.finished(new RunResult.Counts(98, 0, 12, 0), "12시간 52분"),
+                RunResult.finished(new RunResult.Counts(98, 0, 0, 0), "12시간 52분"),
+                RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, many, "12시간 52분"),
+                RunResult.endedEarly("추가 인증을 취소해 종료했습니다", false, new RunResult.Counts(0, 0, 0, 0), "1분"),
+                RunResult.endedEarly("로그인하지 못해 종료했습니다", true, new RunResult.Counts(0, 0, 0, 0), "1분"))) {
+            invoke(gui, "onStopped", RunResult.class, result);
+            gui.validate();
+            assertNothingClipped(gui, result.headline());
+        }
+        invoke(gui, "onStopped", RunResult.class, null);
+    }
 
     // 창의 내용을 2배 해상도로 그려 저장한다
     private static void snapshot(Window window, String name) throws Exception {
