@@ -9,6 +9,7 @@ import org.knouauto.model.StudyItem.State;
 import org.knouauto.settings.AutoLoginStore;
 
 import javax.swing.JCheckBox;
+import javax.swing.JLabel;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,8 +52,11 @@ class FullRunTest extends FullRunSupport {
         onEdt(() -> ((JCheckBox) field(gui, "skipLecturePopupCheckBox")).setSelected(false));
         campus.courses = List.of(campus.courses.get(0),
                 new Course("알고리즘", List.of(new Clip("1강. 힙 정렬", ClipKind.PLAYABLE))));
-        onEdt(() -> button("startButton").doClick(0));
-        assertEquals("시작하는 중", label("statusLabel"));
+        // 누른 직후를 본다. 밖에서 읽으면 이미 다음 단계로 넘어가 있을 수 있다
+        onEdt(() -> {
+            button("startButton").doClick(0);
+            assertEquals("시작하는 중", ((JLabel) field(gui, "statusLabel")).getText());
+        });
         assertEquals("볼 영상", studyText(gui, "headline"));
         await("다시 보기", () -> !running());
         assertEquals("영상을 모두 시청했습니다", studyText(gui, "headline"), logText());
