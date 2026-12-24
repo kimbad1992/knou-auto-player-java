@@ -558,7 +558,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             answerLectures(studyPage.selectedLectures());
         } else if (running) {
             requestStop();
-        } else if (lastResult != null && !failedItems().isEmpty()) {
+        } else if (lastResult != null && !itemsToRetry().isEmpty()) {
             // 보지 못한 영상이 있는 과목만 묻지 않고 다시 본다
             start(true, List.copyOf(studyPage.progress().failedLectures()));
         } else {
@@ -574,9 +574,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         }
     }
 
-    // 이번 실행에서 보지 못한 영상
-    private List<StudyItem> failedItems() {
-        return studyPage.progress() == null ? List.of() : studyPage.progress().failed();
+    // 다시 볼 영상: 지난 실행에서 보지 못한 것. 중지나 한도로 다른 영상도 남았으면 평소처럼 시작해야 하므로 비워 둔다
+    private List<StudyItem> itemsToRetry() {
+        StudyProgress progress = studyPage.progress();
+        return progress == null || progress.anyLeftForLater() ? List.of() : progress.failed();
     }
 
     /**
@@ -685,8 +686,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     @Override
     public void onChooseLectures(List<String> titles, List<String> preselected,
                                  CompletableFuture<List<String>> answer) {
-        // 묻기 전에 중지를 눌렀으면 작업이 곧 끝난다
+        // 묻기 전에 중지를 눌렀으면 기다리게 하지 않고 바로 끝낸다
         if (!running || !startButton.isEnabled()) {
+            answer.complete(null);
             return;
         }
         lectureAnswer = answer;
@@ -769,7 +771,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     // 수강 화면의 제목이 결과를 말하므로, 여기에는 끝난 때와 다시 볼 영상을 적는다
     private void showLastResult() {
         String finished = StudyProgress.clock(finishedAt) + "에 끝남";
-        List<StudyItem> failed = failedItems();
+        List<StudyItem> failed = itemsToRetry();
         if (failed.isEmpty()) {
             showDock(finished, Theme.INK, lastResult.headline(), lastResult.problem() ? Theme.BAD : Theme.MUTED);
             return;

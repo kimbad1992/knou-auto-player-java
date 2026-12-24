@@ -54,6 +54,13 @@ class StudyProgressTest {
         assertEquals(Set.of("데이터베이스시스템"), progress.failedLectures());
         assertEquals(List.of("6강"), progress.failed().stream().map(StudyItem::title).toList());
         assertEquals(2, progress.unwatched("알고리즘"));
+
+        progress.mark(1, State.DONE);
+        assertEquals(0, progress.remaining());
+        assertTrue(progress.anyLeftForLater(), "한도로 미룬 영상이 남아 있다");
+        progress.mark(2, State.DONE);
+        progress.mark(3, State.SKIPPED);
+        assertFalse(progress.anyLeftForLater());
     }
 
     // 하나라도 모르면 짧게 어림하지 않고 모른다고 한다

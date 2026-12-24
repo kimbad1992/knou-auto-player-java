@@ -43,6 +43,7 @@ public final class StudyPage extends JPanel {
     private static final String TITLE_ITEMS = "볼 영상";
     private static final String TITLE_CHOICE = "수강할 과목";
     private static final String OPEN_LOG = "자세한 기록";
+    private static final String SEE_LOG = "자세한 기록에서 까닭을 확인해 주세요.";
     private static final String SELECT_ALL = "전체 선택";
     private static final String SELECT_NONE = "전체 해제";
     private static final String CARD_MESSAGE = "message";
@@ -68,8 +69,8 @@ public final class StudyPage extends JPanel {
     private StudyProgress progress;
     private final List<ItemRow> rows = new ArrayList<>();
     private final List<GroupRow> groups = new ArrayList<>();
-    private long endMinute;
-    private String endText = "";
+    /** 화면에 적은 끝나는 때(1970년부터 센 분). 아직 적지 않았으면 -1 */
+    private long endMinute = -1;
 
     /** @param openLog '자세한 기록'을 누르면 할 일 */
     public StudyPage(Runnable openLog) {
@@ -145,7 +146,7 @@ public final class StudyPage extends JPanel {
         progress = null;
         rows.clear();
         groups.clear();
-        endText = "";
+        endMinute = -1;
         list.removeAll();
         list.revalidate();
         list.repaint();
@@ -280,13 +281,13 @@ public final class StudyPage extends JPanel {
         int minutes = progress.totalMinutesLeft();
         String time = "";
         if (minutes != StudyItem.UNKNOWN) {
-            LocalTime now = LocalTime.now();
-            long end = System.currentTimeMillis() / 60_000 + minutes;
-            if (endText.isEmpty() || Math.abs(end - endMinute) >= END_TOLERANCE_MINUTES) {
-                endMinute = end;
-                endText = StudyProgress.roughEnd(now, minutes);
+            long now = System.currentTimeMillis() / 60_000;
+            if (endMinute < 0 || Math.abs(now + minutes - endMinute) >= END_TOLERANCE_MINUTES) {
+                endMinute = now + minutes;
             }
-            time = StudyProgress.roughDuration(minutes) + " · " + endText;
+            // 자정을 넘기면 "내일"이 빠지도록 글은 그때그때 만든다
+            time = StudyProgress.roughDuration(minutes) + " · "
+                    + StudyProgress.roughEnd(LocalTime.now(), (int) Math.max(0, endMinute - now));
         }
         setHeader("영상 " + remaining + "개 남음", time, OPEN_LOG);
     }
@@ -295,15 +296,21 @@ public final class StudyPage extends JPanel {
 
     /** 실행이 끝났다. 목록은 남기고 제목을 결과로 바꾼다. */
     public void showResult(RunResult result) {
+        String cause = !result.cause().isEmpty() ? result.cause() : result.problem() ? SEE_LOG : "";
+        String text = result.detail();
         if (progress == null || rows.isEmpty()) {
             clearContent();
-            setMessage(!result.cause().isEmpty() ? result.cause()
-                    : result.problem() ? "자세한 기록에서 까닭을 확인해 주세요." : "");
-        } else if (progress.playing() >= 0) {
-            // 보다가 멈춘 영상은 다음에 다시 볼 차례
-            mark(progress.playing(), State.WAITING, null);
+            setMessage(cause);
+        } else {
+            if (progress.playing() >= 0) {
+                // 보다가 멈춘 영상은 다음에 다시 볼 차례
+                mark(progress.playing(), State.WAITING, null);
+            }
+            if (text.isEmpty()) {
+                text = cause;
+            }
         }
-        setHeader(result.headline(), result.detail(), OPEN_LOG);
+        setHeader(result.headline(), text, OPEN_LOG);
     }
 
     /** 이번 실행의 목록. 아직 없으면 null */

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.prefs.Preferences;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -96,11 +97,16 @@ abstract class FullRunSupport {
             campus.close();
             System.setProperty("user.home", realHome);
         }
-        // 어떻게 끝나든 Chrome이 남지 않는다 (남으면 다음 실행에서 전용 정보를 쓸 수 없다)
-        List<String> left = ProcessHandle.current().descendants()
+        // 어떻게 끝나든 Chrome이 남지 않는다 (남으면 다음 실행에서 전용 정보를 쓸 수 없다).
+        // chromedriver가 먼저 죽어 떨어져 나온 Chrome도 이 테스트의 정보 폴더로 찾는다
+        List<String> left = Stream.concat(
+                        ProcessHandle.current().descendants()
+                                .filter(process -> process.info().command().orElse("").toLowerCase().contains("chrome")),
+                        ProcessHandle.allProcesses()
+                                .filter(process -> process.info().commandLine().orElse("").contains(home.toString())))
                 .filter(ProcessHandle::isAlive)
-                .map(process -> process.info().command().orElse(""))
-                .filter(command -> command.toLowerCase().contains("chrome"))
+                .map(process -> process.pid() + " " + process.info().command().orElse(""))
+                .distinct()
                 .toList();
         assertEquals(List.of(), left);
     }

@@ -6,6 +6,7 @@ import org.knouauto.login.MockCampus.Clip;
 import org.knouauto.login.MockCampus.ClipKind;
 import org.knouauto.login.MockCampus.Course;
 import org.knouauto.model.StudyItem.State;
+import org.knouauto.settings.AutoLoginStore;
 
 import javax.swing.JCheckBox;
 import java.util.List;
@@ -45,6 +46,9 @@ class FullRunTest extends FullRunSupport {
         // 보지 못한 과목만 묻지 않고 다시 본다. 지난 결과는 사라진다
         assertEquals("1개 다시 보기", button("startButton").getText());
         assertEquals("알고리즘 · 1강. 힙 정렬", label("detailLabel"));
+        assertTrue(button("sideButton").isVisible());
+        assertEquals("과목 고르기", button("sideButton").getText());
+        onEdt(() -> ((JCheckBox) field(gui, "skipLecturePopupCheckBox")).setSelected(false));
         campus.courses = List.of(campus.courses.get(0),
                 new Course("알고리즘", List.of(new Clip("1강. 힙 정렬", ClipKind.PLAYABLE))));
         onEdt(() -> button("startButton").doClick(0));
@@ -54,6 +58,8 @@ class FullRunTest extends FullRunSupport {
         assertEquals("영상을 모두 시청했습니다", studyText(gui, "headline"), logText());
         assertEquals(List.of(State.DONE), states());
         assertEquals("수강 시작", button("startButton").getText());
+        assertEquals(List.of("데이터베이스시스템", "알고리즘"), new AutoLoginStore().loadSelectedLectures(),
+                "다시 보기는 지난번에 고른 과목을 바꾸지 않는다");
     }
 
     @Test

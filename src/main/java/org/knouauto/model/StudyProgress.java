@@ -55,6 +55,12 @@ public final class StudyProgress {
         return (int) Arrays.stream(states).filter(StudyProgress::isRemaining).count();
     }
 
+    /** 차례가 오지 않았거나 한도 때문에 다음으로 미룬 영상이 있는지 */
+    public boolean anyLeftForLater() {
+        List<State> all = Arrays.asList(states);
+        return remaining() > 0 || all.contains(State.LIMITED);
+    }
+
     /** 과목에서 아직 보지 못한 영상 수 */
     public int unwatched(String lecture) {
         int count = 0;

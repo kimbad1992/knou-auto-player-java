@@ -29,7 +29,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -213,7 +216,7 @@ public class AutoPlayer {
     }
 
     // WebDriver 초기화. 아이디별 전용 프로필을 써서 로그인 추가 인증 생략(브라우저 쿠키)이 다음 실행까지 남게 한다.
-    private void initializeDriver(String userId, boolean enableHeadless, boolean muteAudio) {
+    private void initializeDriver(String userId, boolean enableHeadless, boolean muteAudio) throws Exception {
         Path profileDirectory = null;
         try {
             profileDirectory = BrowserProfile.directoryFor(userId);
@@ -221,12 +224,39 @@ public class AutoPlayer {
             log.warn("브라우저 정보 폴더를 만들지 못해 임시 브라우저로 실행합니다. 추가 인증을 다시 물을 수 있습니다.");
             System.err.println("브라우저 프로필 폴더 생성 실패: " + e);
         }
-        WebDriver launched = BrowserLauncher.launch(enableHeadless, muteAudio, profileDirectory, log::warn);
-        driver = launched;
+        Path profile = profileDirectory;
+        launchUninterrupted(() -> BrowserLauncher.launch(enableHeadless, muteAudio, profile, log::warn));
+        WebDriver launched = driver;
         js = (JavascriptExecutor) launched;
         wait = new WebDriverWait(launched, Duration.ofSeconds(DRIVER_WAIT_SEC));
         // Main Window 지정
         mainWindowHandle = launched.getWindowHandle();
+    }
+
+    // 브라우저가 뜨는 도중에 끊으면 Chrome이 남고, 띄우지 못한 것으로 알고 하나를 더 띄운다.
+    // 그래서 다른 스레드에서 띄우고, 중지를 누르면 다 뜰 때까지 기다렸다가 정리할 때 닫는다.
+    private void launchUninterrupted(Callable<WebDriver> launcher) throws Exception {
+        FutureTask<WebDriver> launch = new FutureTask<>(launcher);
+        Thread thread = new Thread(launch, "launch-browser");
+        thread.setDaemon(true);
+        thread.start();
+        InterruptedException stopped = null;
+        while (true) {
+            try {
+                driver = launch.get();
+                break;
+            } catch (InterruptedException e) {
+                stopped = e;
+            } catch (ExecutionException e) {
+                if (stopped != null) {
+                    throw stopped;
+                }
+                throw e.getCause() instanceof Exception cause ? cause : e;
+            }
+        }
+        if (stopped != null) {
+            throw stopped;
+        }
     }
 
     // 로그인 및 강의 실행

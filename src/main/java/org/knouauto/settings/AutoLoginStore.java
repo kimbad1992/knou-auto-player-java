@@ -93,7 +93,7 @@ public class AutoLoginStore {
         }
     }
 
-    // 마지막으로 팝업에서 확정한 과목 제목 목록 (저장값 없으면 빈 목록)
+    // 마지막으로 고른 과목 제목 목록 (저장값 없으면 빈 목록)
     public List<String> loadSelectedLectures() {
         String raw = prefs.get(KEY_SELECTED_LECTURES, "");
         List<String> titles = new ArrayList<>();

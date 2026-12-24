@@ -30,6 +30,19 @@ class EarlyEndTest extends FullRunSupport {
         assertEquals(List.of(State.DONE, State.LIMITED, State.LIMITED, State.DONE), states());
     }
 
+    // 도중에 멈춘 뒤에는 실패한 것만이 아니라 남은 영상도 봐야 하므로 평소처럼 시작한다
+    @Test
+    void retryIsOfferedOnlyWhenNothingElseIsLeft() throws Exception {
+        start(new Course("알고리즘", List.of(new Clip("1강. 힙 정렬", ClipKind.NO_PLAY_BUTTON),
+                new Clip("2강. 탐색 트리", ClipKind.NEVER_READY))));
+        await("두 번째 영상", () -> logText().contains("▶ 알고리즘 · 2강"));
+        onEdt(() -> button("startButton").doClick(0));
+        await("중지", () -> !running());
+        assertEquals(List.of(State.FAILED, State.WAITING), states());
+        assertEquals("수강 시작", button("startButton").getText());
+        assertFalse(button("sideButton").isVisible());
+    }
+
     @Test
     void stoppingWhilePreparingIsNotFailure() throws Exception {
         start(new Course("알고리즘", List.of(new Clip("1강. 힙 정렬", ClipKind.NEVER_READY))));
