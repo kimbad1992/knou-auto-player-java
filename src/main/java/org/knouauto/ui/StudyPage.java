@@ -316,7 +316,9 @@ public final class StudyPage extends JPanel {
         }
         int remaining = progress.remaining();
         if (remaining == 0) {
-            // 마지막 영상을 끝내고 정리하는 동안: 곧 결과로 바뀐다
+            // 마지막 영상을 끝내고 정리하는 동안: 곧 결과로 바뀐다. Chrome이 늦게 닫히면 몇 초 걸린다
+            headline.showText("마무리하는 중");
+            setDetail("", OPEN_LOG);
             return;
         }
         int minutes = progress.totalMinutesLeft();

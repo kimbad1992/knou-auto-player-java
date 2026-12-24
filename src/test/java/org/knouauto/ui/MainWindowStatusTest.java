@@ -8,6 +8,7 @@ import org.knouauto.AutoPlayer;
 import org.knouauto.GUI;
 import org.knouauto.logger.ColorLogger;
 import org.knouauto.model.RunResult;
+import org.knouauto.model.StudyItem;
 import org.knouauto.settings.AutoLoginStore;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebElement;
@@ -173,6 +174,26 @@ class MainWindowStatusTest {
         assertTrue(option("skipLecturePopupCheckBox").isSelected(), "이전 선택으로 바로 시작을 켰다");
         assertTrue(option("headlessCheckBox").isSelected(), "건드리지 않은 것은 처음 값");
         assertFalse(option("autoLoginCheckBox").isSelected(), "자동 로그인은 켜지지 않는다");
+    }
+
+    // 다 본 뒤 Chrome이 늦게 닫혀도 남은 시간이 있는 것처럼 보이지 않는다
+    @Test
+    void nothingIsLeftWhileFinishing() throws Exception {
+        onEdt(() -> {
+            invoke(gui, "setRunning", boolean.class, true);
+            gui.onStudyItems(List.of(new StudyItem("알고리즘", "1강. 힙 정렬", 9)));
+            gui.onStudyItem(0, StudyItem.State.PLAYING, null);
+            gui.onProgress("알고리즘 :: 1강. 힙 정렬", 30, 95);
+        });
+        assertTrue(studyText(gui, "headline").endsWith("남음"), studyText(gui, "headline"));
+        onEdt(() -> {
+            gui.onStudyItem(0, StudyItem.State.DONE, null);
+            gui.onStatus("Chrome 닫는 중");
+        });
+        assertEquals("마무리하는 중", studyText(gui, "headline"));
+        assertFalse(studyText(gui, "detail").contains("영상 1개"), studyText(gui, "detail"));
+        assertEquals("Chrome 닫는 중", label("statusLabel"));
+        assertFalse(((JLabel) field(gui, "timeLabel")).isVisible() && label("timeLabel").contains("남음"), label("timeLabel"));
     }
 
     // 재생 속도는 처음에 1배이고, 바꾸면 다음에도 그대로다. 수강 중에는 바꿀 수 없다

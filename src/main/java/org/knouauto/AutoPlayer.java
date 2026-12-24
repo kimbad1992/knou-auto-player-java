@@ -669,6 +669,7 @@ public class AutoPlayer {
             }
         }
         reachedEnd = true;
+        log.status("Chrome 닫는 중");
     }
 
     // ---------------------------------------------------------------- 배속 (테스트 기능)
