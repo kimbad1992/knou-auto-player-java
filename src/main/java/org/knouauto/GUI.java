@@ -208,15 +208,14 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
 
     private JComponent buildPages() {
         pages = new FadingPages();
-        pages.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, 0, MARGIN));
+        // 카드 위로 내민 앵무새의 머리까지 한 번에 전환한다.
+        pages.setBorder(BorderFactory.createEmptyBorder(SECTION_GAP, MARGIN, SECTION_GAP, MARGIN));
         pages.add(buildSettingsPage(), PAGE_SETTINGS);
         studyPage = new StudyPage(() -> showPage(PAGE_LOG));
         pages.add(studyPage, PAGE_STUDY);
         pages.add(buildLogPage(), PAGE_LOG);
         pages.show(PAGE_SETTINGS);
         parrot = new ParrotPerch(pages);
-        // 앵무새가 머리글 쪽으로 올라올 자리까지 포함한다
-        parrot.setBorder(BorderFactory.createEmptyBorder(SECTION_GAP, 0, SECTION_GAP, 0));
         placeParrot();
         return parrot;
     }
@@ -780,6 +779,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     public void onStudyItem(int index, StudyItem.State state, String note) {
         if (running) {
             studyPage.mark(index, state, note);
+            if (index > 0 && state == StudyItem.State.PLAYING) {
+                parrot.nod();
+            }
         }
     }
 

@@ -72,21 +72,39 @@ class ParrotPerchTest {
         });
     }
 
-    // 앞에 있는 부리에는 머리의 그늘이 지지 않는다. (지면 카드 윗변에서 밝기가 갈려 부리에 가로줄이 생긴다)
+    // 카드 윗변에서 부리 색이 끊기거나 앞뒤 그림이 어긋나지 않아야 한다.
     @Test
     void beakInFrontIsNotShaded() throws Exception {
-        BufferedImage original = ImageIO.read(ParrotPerch.class.getResource("/parrot-beak.png"));
+        BufferedImage original = ImageIO.read(ParrotPerch.class.getResource("/parrot.png"));
         onEdt(() -> {
             perch.perch(card, Pose.HOLD, () -> 0);
             Rectangle bird = perch.parrotBounds();
             BufferedImage image = paint();
-            // 카드 바로 위에서 부리의 붉은 부분
-            int x = bird.x + Math.round(bird.width * 0.21f);
-            int y = CARD_TOP - 2;
-            double scale = original.getHeight() / (double) bird.height;
-            int shown = brightness(image, x, y, 1);
-            int expected = brightness(original, (int) ((x - bird.x) * scale), (int) ((y - bird.y) * scale), (int) scale);
+            // 살짝 숙인 부리에서 카드 바로 위의 1픽셀과 원본에서 대응하는 3×3픽셀
+            int x = bird.x + 29;
+            int shown = brightness(image, x, CARD_TOP - 2, 1);
+            int expected = brightness(original, 84, 196, 3);
             assertTrue(Math.abs(shown - expected) <= 8, "화면 " + shown + ", 원본 " + expected);
+            for (int y = CARD_TOP - 2; y <= CARD_TOP + 1; y++) {
+                Color color = new Color(image.getRGB(x, y));
+                assertTrue(color.getRed() > 2 * color.getGreen(), "부리의 붉은 부분이 이어진다: " + color);
+            }
+        });
+    }
+
+    @Test
+    void shoulderMeetsCardAndStaysBehindIt() throws Exception {
+        onEdt(() -> {
+            for (Pose pose : new Pose[]{Pose.HOLD, Pose.UP}) {
+                perch.perch(card, pose, () -> 0);
+                Rectangle bird = perch.parrotBounds();
+                BufferedImage image = paint();
+                int shoulder = bird.x + Math.round(bird.width * .76f);
+                assertTrue(brightness(image, shoulder, CARD_TOP - 5, 4) < 210, pose.name());
+                assertEquals(Color.WHITE.getRGB(), image.getRGB(shoulder, CARD_TOP), pose.name());
+                assertEquals(Theme.BACKGROUND.getRGB(), image.getRGB(bird.x + bird.width - 1, CARD_TOP - 1),
+                        "오른쪽 윤곽이 사진 끝에서 잘리지 않는다");
+            }
         });
     }
 
@@ -114,6 +132,23 @@ class ParrotPerchTest {
     }
 
     @Test
+    void minimumWindowFitsPreviousSelectionHint() throws Exception {
+        onEdt(() -> {
+            card.setSize(428, 300);
+            perch.perch(card, Pose.HOLD, () -> 277);
+            Rectangle bird = perch.parrotBounds();
+            assertNotNull(bird);
+            BufferedImage image = paint();
+            int marginEnd = card.getX() + 277 + 10;
+            for (int x = bird.x; x < marginEnd; x++) {
+                for (int y = bird.y; y < CARD_TOP; y++) {
+                    assertEquals(Theme.BACKGROUND.getRGB(), image.getRGB(x, y), "글 옆 여백");
+                }
+            }
+        });
+    }
+
+    @Test
     void parrotLeavesWhenTextNeedsTheRoom() throws Exception {
         onEdt(() -> {
             perch.perch(card, Pose.HOLD, () -> 300);
@@ -134,7 +169,7 @@ class ParrotPerchTest {
             JPanel tall = new JPanel(null);
             tall.setPreferredSize(new Dimension(500, 900));
             JPanel scrolledCard = new JPanel();
-            scrolledCard.setBounds(20, 24, 460, 300);
+            scrolledCard.setBounds(20, 40, 460, 300);
             tall.add(scrolledCard);
             FadeScrollPane scroll = new FadeScrollPane(tall);
             ParrotPerch scrolling = new ParrotPerch(scroll);
@@ -142,6 +177,8 @@ class ParrotPerchTest {
             frame.validate();
             scrolling.perch(scrolledCard, Pose.PEEK, () -> 0);
             assertNotNull(scrolling.parrotBounds());
+            scroll.getViewport().setViewPosition(new Point(0, 16));
+            assertNull(scrolling.parrotBounds(), "카드가 보여도 머리가 잘리면 숨는다");
             scroll.getViewport().setViewPosition(new Point(0, 60));
             assertNull(scrolling.parrotBounds());
             scroll.getViewport().setViewPosition(new Point(0, 0));
@@ -152,6 +189,8 @@ class ParrotPerchTest {
     private BufferedImage paint() {
         BufferedImage image = new BufferedImage(500, 400, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
+        g.setColor(Theme.BACKGROUND);
+        g.fillRect(0, 0, image.getWidth(), image.getHeight());
         perch.paint(g);
         g.dispose();
         return image;
