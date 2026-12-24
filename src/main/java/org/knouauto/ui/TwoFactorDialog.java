@@ -238,7 +238,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
         int margin = UIScale.scale(MARGIN);
-        content.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(18), margin, UIScale.scale(18), margin));
+        content.setBorder(BorderFactory.createEmptyBorder(
+                Theme.titleBarHeight() + UIScale.scale(18), margin, UIScale.scale(18), margin));
         // 단계마다 내용이 달라져도 창 너비는 그대로
         addStacked(content, (JComponent) Box.createHorizontalStrut(width), 0);
         addStacked(content, title, 4);

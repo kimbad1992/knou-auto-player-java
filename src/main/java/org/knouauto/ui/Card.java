@@ -23,7 +23,7 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * 모서리가 둥근 카드. 바탕의 빛이 살짝 비치는 흰 면이며 테두리와 그림자는 없다.
+ * 모서리가 둥근 흰 카드. 테두리와 그림자는 없다.
  * 줄({@link #addRow}) 사이는 선이 아니라 간격으로 나눈다. 줄은 왼쪽에 이름, 오른쪽에 조작부를 둔다.
  */
 public class Card extends JPanel {

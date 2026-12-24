@@ -24,7 +24,7 @@ class EarlyEndTest extends FullRunSupport {
                         new Clip("3강. 그래프", ClipKind.PLAYABLE))),
                 new Course("운영체제", List.of(new Clip("1강. 프로세스", ClipKind.PLAYABLE))));
         await("끝", () -> !running());
-        assertEquals("일일 수강 한도에 도달해 종료했습니다", studyText(gui, "headline"), logText());
+        assertEquals("하루 한도에 도달했습니다", studyText(gui, "headline"), logText());
         assertTrue(studyText(gui, "detail").startsWith("2개 시청 · "), studyText(gui, "detail"));
         // 한도에 도달한 과목의 남은 영상은 보지 않고 다음 과목으로 넘어간다
         assertEquals(List.of(State.DONE, State.LIMITED, State.LIMITED, State.DONE), states());

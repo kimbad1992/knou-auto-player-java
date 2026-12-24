@@ -487,7 +487,7 @@ public class AutoPlayer {
             return selected;
         }
         log.info("과목 선택을 취소했습니다.");
-        stopReason = "과목 선택을 취소해 종료했습니다";
+        stopReason = "과목을 고르지 않아 종료했습니다";
         return List.of();
     }
 
@@ -1028,7 +1028,7 @@ public class AutoPlayer {
         } else if (stopReason != null) {
             result = RunResult.endedEarly(stopReason, stoppedByProblem, counts, duration);
         } else if (limitHit) {
-            result = RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, counts, duration);
+            result = RunResult.endedEarly("하루 한도에 도달했습니다", false, counts, duration);
         } else if (!reachedEnd) {
             result = RunResult.endedEarly("오류로 종료했습니다", true, counts, duration);
         } else {

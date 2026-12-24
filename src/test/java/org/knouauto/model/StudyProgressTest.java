@@ -75,11 +75,11 @@ class StudyProgressTest {
 
     @Test
     void roughTimesReadNaturally() {
-        assertEquals("약 1분", StudyProgress.roughDuration(0));
-        assertEquals("약 8분", StudyProgress.roughDuration(8));
-        assertEquals("약 30분", StudyProgress.roughDuration(26));
-        assertEquals("약 1시간", StudyProgress.roughDuration(58));
-        assertEquals("약 1시간 30분", StudyProgress.roughDuration(89));
+        assertEquals("1분", StudyProgress.roughDuration(0));
+        assertEquals("8분", StudyProgress.roughDuration(8));
+        assertEquals("30분", StudyProgress.roughDuration(26));
+        assertEquals("1시간", StudyProgress.roughDuration(58));
+        assertEquals("1시간 30분", StudyProgress.roughDuration(89));
         assertEquals("오후 5:20쯤 끝남", StudyProgress.roughEnd(LocalTime.of(15, 50), 89));
         assertEquals("내일 오전 1:05쯤 끝남", StudyProgress.roughEnd(LocalTime.of(23, 0), 124));
         assertEquals("내일 오전 12:00쯤 끝남", StudyProgress.roughEnd(LocalTime.of(23, 58), 1));

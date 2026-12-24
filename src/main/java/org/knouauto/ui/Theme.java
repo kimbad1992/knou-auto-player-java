@@ -23,7 +23,8 @@ import java.util.Map;
 /**
  * 화면 색·글꼴·모양.
  * <p>
- * 밝은 회색 단색 바탕 위에 바탕이 살짝 비치는 흰 카드를 놓는다. 조작부에는 색을 쓰지 않는다:
+ * 앵무새 깃털에서 가져온 옅은 푸른 회색 바탕 위에 흰 카드를 놓는다. 카드에는 그림자도 테두리도 두지 않고,
+ * 바탕과의 밝기 차이로만 나눈다. 조작부에는 색을 쓰지 않는다:
  * 누를 버튼·켜진 스위치·입력 중인 칸은 검정, 나머지는 밑이 비치는 회색이다.
  * 그림자는 고르는 조작부의 손잡이에만 둔다. 아래 막대({@link BottomBar})도 카드와 같은 면이다.
  * 색은 지금 재생 중인 것(진행 막대, 목록의 재생 표시)에만 쓰고, 앵무새에서 가져왔다.
@@ -31,10 +32,10 @@ import java.util.Map;
 public final class Theme {
 
     // 바탕과 면
-    public static final Color BACKGROUND = new Color(0xF5F5F7);
+    public static final Color BACKGROUND = new Color(0xECEFF3);
     public static final Color SURFACE = Color.WHITE;
-    /** 카드: 바탕의 빛이 살짝 비치는 흰 면 */
-    public static final Color CARD = new Color(255, 255, 255, 178);
+    /** 카드와 아래 막대 */
+    public static final Color CARD = Color.WHITE;
     /** 줄 사이의 가는 선 */
     public static final Color LINE = new Color(60, 60, 67, 28);
     /** 조작부의 바탕: 입력란, 보조 버튼, 꺼진 스위치 (밑이 비치는 회색 12% / 20% / 30%) */
@@ -63,7 +64,9 @@ public final class Theme {
     /** 지금 재생 중인 것: 앵무새 부리(빨강)와 눈 테두리(호박색)의 사이. 오류의 빨강과 헷갈리지 않게 부리색을 그대로 쓰지 않는다 */
     public static final Color RUN = new Color(0xE8622C);
 
-    // 글자 크기는 넷만 쓴다. 더 나눌 때는 굵기와 색으로
+    // 글자 크기는 넷만 쓴다. 더 나눌 때는 굵기와 색으로. 가장 궁금한 숫자 하나만 예외로 크게 쓴다
+    /** 남은 시간의 숫자. 한 화면에 한 번만 */
+    public static final float SIZE_NUMBER = 40f;
     /** 화면마다 하나 두는, 가장 먼저 볼 글 */
     public static final float SIZE_HEADLINE = 22f;
     /** 앱 이름과 창 제목 */
@@ -304,17 +307,25 @@ public final class Theme {
 
     /**
      * 창의 제목 표시줄을 바탕과 같은 색으로 하고 제목 글자를 숨긴다. (제목은 창 안에 크게 쓴다)
+     * macOS에서는 내용이 제목 표시줄 밑까지 이어지므로, 내용의 맨 위를 {@link #titleBarHeight()}만큼 비워야 한다.
      * 창을 화면에 띄우기 전에 호출. 지원하지 않는 환경에서는 운영체제의 제목 표시줄이 그대로 쓰인다.
      */
     public static void styleWindow(Window window, JRootPane rootPane) {
         window.setBackground(BACKGROUND);
         if (isMac()) {
+            // 제목 표시줄만 투명하게 하면 운영체제가 조금 밝게 칠해 층이 진다. 내용을 그 밑까지 깔아 한 면으로 만든다
+            rootPane.putClientProperty("apple.awt.fullWindowContent", true);
             rootPane.putClientProperty("apple.awt.transparentTitleBar", true);
             rootPane.putClientProperty("apple.awt.windowTitleVisible", false);
         } else {
             rootPane.putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_TITLE, false);
             rootPane.putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_ICON, false);
         }
+    }
+
+    /** 내용 위에 겹쳐 보이는 제목 표시줄의 높이. 겹치지 않는 운영체제에서는 0 */
+    public static int titleBarHeight() {
+        return isMac() ? 28 : 0;
     }
 
     /** 색을 "#rrggbb" 로 */

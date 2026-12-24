@@ -7,13 +7,13 @@ import org.knouauto.model.RunResult;
 import org.knouauto.model.StudyItem;
 import org.knouauto.model.StudyProgress;
 import org.knouauto.settings.AutoLoginStore;
-import org.knouauto.ui.AppIcon;
 import org.knouauto.ui.BottomBar;
 import org.knouauto.ui.Card;
 import org.knouauto.ui.FadeScrollPane;
 import org.knouauto.ui.FadingPages;
 import org.knouauto.ui.FinishAlert;
 import org.knouauto.ui.GlyphIcon;
+import org.knouauto.ui.ParrotPerch;
 import org.knouauto.ui.RunBar;
 import org.knouauto.ui.SegmentedControl;
 import org.knouauto.ui.StudyPage;
@@ -89,6 +89,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private SegmentedControl pageChoice;
     private FadingPages pages;
     private StudyPage studyPage;
+    private Card accountCard;
+    private ParrotPerch parrot;
+    private String currentPage = PAGE_SETTINGS;
     private JTextPane logTextPane;
     private JLabel statusLabel;
     private JLabel detailLabel;
@@ -172,22 +175,17 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     // 머리글, 화면, 아래 막대를 차례로 놓는다.
     // 좌우 여백은 각자 갖는다. (아래 막대는 창 너비를 다 쓴다)
     private JPanel buildContent() {
-        JPanel content = new JPanel(new BorderLayout(0, SECTION_GAP));
-        content.setBorder(BorderFactory.createEmptyBorder(MARGIN - 8, 0, 0, 0));
+        JPanel content = new JPanel(new BorderLayout());
+        content.setBorder(BorderFactory.createEmptyBorder(Theme.titleBarHeight() + MARGIN - 8, 0, 0, 0));
         content.add(buildHeader(), BorderLayout.NORTH);
         content.add(buildPages(), BorderLayout.CENTER);
         content.add(buildDock(), BorderLayout.SOUTH);
         return content;
     }
 
-    // 앱 아이콘 + 이름, 오른쪽에 화면 고르기 (창의 제목 표시줄에는 제목을 따로 쓰지 않는다)
+    // 앱 이름, 오른쪽에 화면 고르기 (창의 제목 표시줄에는 제목을 따로 쓰지 않는다)
     private JComponent buildHeader() {
         JLabel title = Theme.title(APP_NAME, Theme.SIZE_TITLE);
-        Icon icon = AppIcon.ofHeight(30);
-        if (icon != null) {
-            title.setIcon(icon);
-            title.setIconTextGap(8);
-        }
 
         // 매번 보는 수강이 앞, 가끔 바꾸는 설정이 뒤
         pageChoice = new SegmentedControl("수강", "설정");
@@ -198,7 +196,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         choice.add(pageChoice);
 
         JPanel header = Theme.clear(new JPanel(new BorderLayout(12, 0)));
-        header.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, 0, MARGIN));
+        header.setBorder(BorderFactory.createEmptyBorder(0, MARGIN + 4, 0, MARGIN));
         header.add(title, BorderLayout.CENTER);
         header.add(choice, BorderLayout.EAST);
         return header;
@@ -212,7 +210,11 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         pages.add(studyPage, PAGE_STUDY);
         pages.add(buildLogPage(), PAGE_LOG);
         pages.show(PAGE_SETTINGS);
-        return pages;
+        parrot = new ParrotPerch(pages);
+        // 앵무새가 머리글 쪽으로 올라올 자리까지 포함한다
+        parrot.setBorder(BorderFactory.createEmptyBorder(SECTION_GAP, 0, SECTION_GAP, 0));
+        placeParrot();
+        return parrot;
     }
 
     // 계정 카드 + 수강 방식 카드. 창이 낮으면 이 부분만 스크롤된다.
@@ -233,6 +235,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         overLimitCheckBox.setSelected(true);
 
         Card account = new Card();
+        accountCard = account;
         account.addRow(Card.fieldRow("아이디", userIdField));
         account.addRow(Card.fieldRow("비밀번호", passwordField));
         accountError = new WrapText(ACCOUNT_REJECTED, ACCOUNT_ERROR_WIDTH, Theme.BAD);
@@ -393,6 +396,19 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         // 고른 탭이 바뀌면 그 탭의 첫 화면이 먼저 나오므로, 보여 줄 화면은 그 뒤에 정한다
         pageChoice.setSelectedIndex(PAGE_SETTINGS.equals(name) ? 1 : 0);
         pages.show(name);
+        currentPage = name;
+        placeParrot();
+    }
+
+    // 앵무새는 쉬는 동안 눈만 내밀고, 수강하는 동안 카드를 물고, 모두 보면 고개를 든다
+    private void placeParrot() {
+        switch (currentPage) {
+            case PAGE_SETTINGS -> parrot.perch(accountCard, ParrotPerch.Pose.PEEK, () -> 0);
+            case PAGE_STUDY -> parrot.perch(studyPage.card(), running ? ParrotPerch.Pose.HOLD
+                    : lastResult == null ? ParrotPerch.Pose.PEEK
+                    : lastResult.complete() ? ParrotPerch.Pose.UP : ParrotPerch.Pose.HOLD, studyPage::textRight);
+            default -> parrot.perch(accountCard, ParrotPerch.Pose.HIDDEN, () -> 0);
+        }
     }
 
     // 스크롤 영역 안에서 너비는 창에 맞추고 높이만 넘치면 스크롤되는 패널
@@ -611,10 +627,11 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         clearAccountError();
         lastResult = null;
         loggedIn = false;
-        setRunning(true);
-        showBusy("시작하는 중");
+        // 화면을 먼저 옮겨야 앵무새가 올라오는 모습이 보인다
         studyPage.showMessage(LOADING);
         showPage(PAGE_STUDY);
+        setRunning(true);
+        showBusy("시작하는 중");
         // 창이 숨겨져 있어도 어떤 방식으로 돌아가는지 알 수 있게 기록 첫 줄에 남긴다
         log.info("수강 방식: " + optionSummaryText());
         autoPlayer.start(userId, userPassword, enableHeadless, muteAudio, overLimit, skipChoice, lectures);
@@ -654,6 +671,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         this.running = running;
         showStartButton(!running);
         sideButton.setVisible(false);
+        placeParrot();
         progressBar.setActive(running);
         // 실행 중에는 시작 시점의 아이디/비밀번호와 수강 방식이 쓰이므로 바꿀 수 없게 잠근다
         userIdField.setEnabled(!running);

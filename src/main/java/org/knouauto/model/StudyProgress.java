@@ -131,12 +131,12 @@ public final class StudyProgress {
         return state == State.WAITING || state == State.PLAYING;
     }
 
-    /** 어림한 시간: 10분부터는 5분 단위로 올린다. 예) 89 → "약 1시간 30분" */
+    /** 어림한 시간: 10분부터는 5분 단위로 올린다. 예) 89 → "1시간 30분" */
     public static String roughDuration(int minutes) {
         int rounded = minutes < 10 ? Math.max(1, minutes) : (minutes + 4) / 5 * 5;
         int hours = rounded / 60;
         int rest = rounded % 60;
-        return "약 " + (hours == 0 ? rest + "분" : rest == 0 ? hours + "시간" : hours + "시간 " + rest + "분");
+        return hours == 0 ? rest + "분" : rest == 0 ? hours + "시간" : hours + "시간 " + rest + "분";
     }
 
     /** 끝나는 시각을 5분 단위로 어림한다. 예) "오후 5:20쯤 끝남", 자정을 넘기면 "내일 오전 1:05쯤 끝남" */

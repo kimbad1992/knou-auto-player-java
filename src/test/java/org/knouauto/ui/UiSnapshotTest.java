@@ -142,6 +142,13 @@ class UiSnapshotTest {
                 assertNothingClipped(gui, "수강 화면 (끝난 뒤)");
                 assertResultsFit(gui);
 
+                // 모두 봤을 때: 앵무새가 고개를 든다
+                invoke(gui, "onStopped", RunResult.class,
+                        RunResult.finished(new RunResult.Counts(5, 0, 0, 0), "2시간 11분"));
+                gui.validate();
+                snapshot(gui, "main-complete");
+                assertNothingClipped(gui, "수강 화면 (모두 봤을 때)");
+
                 // 가장 작은 창에 긴 이름과 많은 영상: 밀려나지 않고 줄어들며 목록만 스크롤된다
                 invoke(gui, "setRunning", boolean.class, true);
                 List<StudyItem> many = new ArrayList<>();
@@ -219,7 +226,7 @@ class UiSnapshotTest {
                 RunResult.finished(new RunResult.Counts(98, 0, 0, 12), "12시간 52분"),
                 RunResult.finished(new RunResult.Counts(98, 0, 12, 0), "12시간 52분"),
                 RunResult.finished(new RunResult.Counts(98, 0, 0, 0), "12시간 52분"),
-                RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, many, "12시간 52분"),
+                RunResult.endedEarly("하루 한도에 도달했습니다", false, many, "12시간 52분"),
                 RunResult.endedEarly("추가 인증을 취소해 종료했습니다", false, new RunResult.Counts(0, 0, 0, 0), "1분"),
                 RunResult.endedEarly("로그인하지 못해 종료했습니다", true, new RunResult.Counts(0, 0, 0, 0), "1분"))) {
             invoke(gui, "onStopped", RunResult.class, result);

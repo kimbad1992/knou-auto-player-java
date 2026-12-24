@@ -58,7 +58,7 @@ class ChooseLecturesTest extends FullRunSupport {
         assertEquals("취소", button("sideButton").getText());
         onEdt(() -> button("sideButton").doClick(0));
         await("끝", () -> !running());
-        assertEquals("과목 선택을 취소해 종료했습니다", studyText(gui, "headline"), logText());
+        assertEquals("과목을 고르지 않아 종료했습니다", studyText(gui, "headline"), logText());
 
         // 고르는 중에 창을 닫으면 기다리던 작업이 끝난다
         onEdt(() -> button("startButton").doClick(0));

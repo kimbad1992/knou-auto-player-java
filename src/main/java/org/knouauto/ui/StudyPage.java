@@ -27,6 +27,7 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Insets;
 import java.awt.GridBagLayout;
 import java.awt.Rectangle;
 import java.awt.geom.RoundRectangle2D;
@@ -42,7 +43,7 @@ public final class StudyPage extends JPanel {
 
     private static final String TITLE_ITEMS = "볼 영상";
     private static final String TITLE_CHOICE = "수강할 과목";
-    private static final String OPEN_LOG = "자세한 기록";
+    private static final String OPEN_LOG = "자세한 기록 ›";
     private static final String SEE_LOG = "자세한 기록에서 까닭을 확인해 주세요.";
     private static final String SELECT_ALL = "전체 선택";
     private static final String SELECT_NONE = "전체 해제";
@@ -53,10 +54,12 @@ public final class StudyPage extends JPanel {
     private static final int END_TOLERANCE_MINUTES = 3;
 
     private final Runnable openLog;
-    private final JLabel headline = Theme.title("", Theme.SIZE_HEADLINE);
+    private final Headline headline = new Headline();
     private final JLabel detail = Theme.muted("");
     private final JButton action = Theme.textButton("");
     private final CardLayout cards = new CardLayout();
+    private final JPanel detailRow = Theme.clear(new JPanel());
+    private final Card card;
     private final JPanel cardHolder = Theme.clear(new JPanel(cards));
     private final JPanel messageHolder = Theme.clear(new JPanel(new GridBagLayout()));
     private final ListBody list = new ListBody();
@@ -77,7 +80,6 @@ public final class StudyPage extends JPanel {
         super(new BorderLayout(0, UIScale.scale(8)));
         this.openLog = openLog;
         setOpaque(false);
-        headline.setMinimumSize(new Dimension(0, 0));
         detail.setMinimumSize(new Dimension(0, 0));
 
         action.addActionListener(e -> {
@@ -87,12 +89,12 @@ public final class StudyPage extends JPanel {
                 this.openLog.run();
             }
         });
-        // 제목은 한 줄을 다 쓰고, 버튼은 그 아랫줄 오른쪽 끝에
-        JPanel detailRow = Theme.clear(new JPanel(new BorderLayout(UIScale.scale(8), 0)));
-        detailRow.add(detail, BorderLayout.CENTER);
-        detailRow.add(action, BorderLayout.EAST);
+        // 제목은 한 줄을 다 쓰고, 버튼은 그 아랫줄의 글 바로 뒤에. 오른쪽은 앵무새 자리로 비워 둔다
+        detailRow.setLayout(new BoxLayout(detailRow, BoxLayout.X_AXIS));
+        detailRow.add(detail);
+        detailRow.add(action);
         JPanel header = Theme.clear(new JPanel(new BorderLayout()));
-        header.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(4), 0, UIScale.scale(8)));
+        header.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(4), 0, 0));
         header.add(headline, BorderLayout.NORTH);
         header.add(detailRow, BorderLayout.CENTER);
 
@@ -105,7 +107,8 @@ public final class StudyPage extends JPanel {
         cardHolder.setPreferredSize(new Dimension(0, UIScale.scale(120)));
 
         add(header, BorderLayout.NORTH);
-        add(Card.wrapping(cardHolder), BorderLayout.CENTER);
+        card = Card.wrapping(cardHolder);
+        add(card, BorderLayout.CENTER);
         showMessage("수강을 시작하면 볼 영상이 여기에 나옵니다.");
     }
 
@@ -133,11 +136,32 @@ public final class StudyPage extends JPanel {
     }
 
     private void setHeader(String title, String text, String actionText) {
-        headline.setForeground(Theme.INK);
-        headline.setText(title);
-        // 빈 줄이어도 높이는 유지한다
-        detail.setText(text.isEmpty() ? " " : text);
+        headline.showText(title);
+        setDetail(text, actionText);
+    }
+
+    private void setDetail(String text, String actionText) {
+        detail.setText(text);
+        detail.setVisible(!text.isEmpty());
         action.setText(actionText);
+        // 글이 없으면 버튼이 제목과 왼쪽을 맞춘다 (글자 버튼은 제 여백이 2 있다)
+        action.setMargin(new Insets(4, text.isEmpty() ? -2 : 8, 4, 8));
+        // 글의 길이에 따라 앵무새가 비켜나거나 돌아온다
+        Component perch = SwingUtilities.getAncestorOfClass(ParrotPerch.class, this);
+        if (perch != null) {
+            perch.repaint();
+        }
+    }
+
+    /** 앵무새가 뒤에 숨을 카드 */
+    public JComponent card() {
+        return card;
+    }
+
+    /** 카드 위에 놓인 글의 오른쪽 끝 (카드 왼쪽 끝부터) */
+    public int textRight() {
+        int detailWidth = (detail.isVisible() ? detail.getPreferredSize().width : 0) + action.getPreferredSize().width;
+        return detailRow.getX() + Math.max(headline.getPreferredSize().width, detailWidth);
     }
 
     private void clearContent() {
@@ -279,17 +303,20 @@ public final class StudyPage extends JPanel {
             return;
         }
         int minutes = progress.totalMinutesLeft();
-        String time = "";
-        if (minutes != StudyItem.UNKNOWN) {
+        if (minutes == StudyItem.UNKNOWN) {
+            // 시간을 모르면 개수가 주인공이다
+            headline.showNumbers("영상 " + remaining + "개 남음");
+            setDetail("", OPEN_LOG);
+        } else {
             long now = System.currentTimeMillis() / 60_000;
             if (endMinute < 0 || Math.abs(now + minutes - endMinute) >= END_TOLERANCE_MINUTES) {
                 endMinute = now + minutes;
             }
             // 자정을 넘기면 "내일"이 빠지도록 글은 그때그때 만든다
-            time = StudyProgress.roughDuration(minutes) + " · "
-                    + StudyProgress.roughEnd(LocalTime.now(), (int) Math.max(0, endMinute - now));
+            headline.showNumbers(StudyProgress.roughDuration(minutes) + " 남음");
+            setDetail("영상 " + remaining + "개 · "
+                    + StudyProgress.roughEnd(LocalTime.now(), (int) Math.max(0, endMinute - now)), OPEN_LOG);
         }
-        setHeader("영상 " + remaining + "개 남음", time, OPEN_LOG);
     }
 
     // ---------------------------------------------------------------- 끝난 결과
