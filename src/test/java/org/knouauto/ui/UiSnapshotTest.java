@@ -4,6 +4,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.knouauto.GUI;
 import org.knouauto.logger.ColorLogger;
+import org.knouauto.model.RunResult;
+import org.knouauto.model.StudyItem;
 
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -11,7 +13,6 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPasswordField;
-import javax.swing.JTextField;
 import javax.swing.RootPaneContainer;
 import java.awt.Component;
 import java.awt.Container;
@@ -23,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.knouauto.ui.UiTestSupport.field;
@@ -51,8 +53,7 @@ class UiSnapshotTest {
             onEdt(() -> {
                 GUI gui = new GUI();
                 window[0] = gui;
-                Dimension preferred = gui.getPreferredSize();
-                gui.setSize(Math.max(preferred.width, 500), preferred.height);
+                // 저장된 크기가 없으므로 처음 열리는 크기 그대로
                 gui.validate();
                 snapshot(gui, "main-idle");
                 assertNothingClipped(gui, "설정 화면");
@@ -67,20 +68,29 @@ class UiSnapshotTest {
                 assertNothingClipped(gui, "설정 화면 (입력 뒤)");
 
                 // 로그인이 거부된 뒤
-                invoke(gui, "showAccountError");
+                invoke(gui, "showAccountError", String.class, "");
                 gui.validate();
                 snapshot(gui, "main-login-rejected");
                 assertNothingClipped(gui, "설정 화면 (로그인 거부)");
                 text(gui, "userIdField").setText("tester01");
 
-                // 기록 화면: 아직 아무것도 없을 때
-                invoke(gui, "showPage", String.class, "log");
+                // 수강 화면: 아직 시작하지 않았을 때
+                invoke(gui, "showPage", String.class, "study");
                 gui.validate();
-                snapshot(gui, "main-log-empty");
-                assertNothingClipped(gui, "기록 화면");
+                snapshot(gui, "main-empty");
+                assertNothingClipped(gui, "수강 화면");
+
+                // 과목 고르기
+                invoke(gui, "setRunning", boolean.class, true);
+                gui.onChooseLectures(List.of("데이터베이스시스템", "알고리즘", "운영체제", "컴퓨터구조",
+                        "소프트웨어공학", "인공지능", "대학영어", "세계의역사"), List.of("알고리즘", "운영체제"),
+                        new CompletableFuture<>());
+                gui.validate();
+                snapshot(gui, "main-choose");
+                assertNothingClipped(gui, "과목 고르기");
+                invoke(gui, "endChoice");
 
                 // 수강 중
-                invoke(gui, "setRunning", boolean.class, true);
                 ColorLogger log = (ColorLogger) field(gui, "log");
                 log.info("로그인 완료");
                 log.info("과목 선택: 데이터베이스시스템, 알고리즘");
@@ -92,18 +102,72 @@ class UiSnapshotTest {
             onEdt(() -> {
                 GUI gui = window[0];
                 // 재생을 준비하는 동안: 하는 일과 대상이 두 줄로 보인다
-                gui.onStatus("재생 준비 중 · 7강. 정규화");
+                gui.onStudyItems(List.of(new StudyItem("데이터베이스시스템", "6강. 관계 대수", 25),
+                        new StudyItem("데이터베이스시스템", "7강. 정규화", 26),
+                        new StudyItem("데이터베이스시스템", "8강. 트랜잭션", 27),
+                        new StudyItem("알고리즘", "5강. 힙 정렬", 25), new StudyItem("알고리즘", "6강. 탐색 트리", 29)));
+                gui.onStudyItem(0, StudyItem.State.DONE, null);
+                gui.onStudyItem(1, StudyItem.State.PLAYING, null);
+                gui.onStatus("재생 준비 중 · 데이터베이스시스템 · 7강. 정규화");
                 gui.validate();
                 snapshot(gui, "main-preparing");
-                assertNothingClipped(gui, "기록 화면 (준비 중)");
+                assertNothingClipped(gui, "수강 화면 (준비 중)");
 
-                gui.onProgress("데이터베이스시스템 :: 7강. 정규화", "18:24", "43:10", 42.6);
+                gui.onProgress("데이터베이스시스템 :: 7강. 정규화", 450, 71.0);
                 gui.validate();
                 snapshot(gui, "main-running");
-                assertNothingClipped(gui, "기록 화면 (수강 중)");
+                assertNothingClipped(gui, "수강 화면 (수강 중)");
+
+                invoke(gui, "showPage", String.class, "log");
+                gui.validate();
+                snapshot(gui, "main-log");
+                assertNothingClipped(gui, "자세한 기록");
+
+                // 수강 중의 설정 화면: 수강 방식이 잠긴다
+                invoke(gui, "showPage", String.class, "settings");
+                gui.validate();
+                snapshot(gui, "main-options-locked");
+                assertNothingClipped(gui, "설정 화면 (수강 중)");
+
+                // 끝난 뒤: 결과가 아래 판에 남는다
+                invoke(gui, "showPage", String.class, "study");
+                gui.onStudyItem(1, StudyItem.State.DONE, null);
+                gui.onStudyItem(2, StudyItem.State.UNCONFIRMED, "학습 종료를 확인하지 못했습니다.");
+                gui.onStudyItem(3, StudyItem.State.FAILED, "재생 버튼을 찾지 못했습니다.");
+                gui.onStudyItem(4, StudyItem.State.LIMITED, null);
+                invoke(gui, "onStopped", RunResult.class,
+                        RunResult.finished(new RunResult.Counts(4, 1, 0, 1), "1시간 52분"));
+                gui.validate();
+                snapshot(gui, "main-finished-with-failure");
+                assertNothingClipped(gui, "수강 화면 (끝난 뒤)");
+                assertResultsFit(gui);
+
+                // 모두 봤을 때: 앵무새가 고개를 든다
+                invoke(gui, "onStopped", RunResult.class,
+                        RunResult.finished(new RunResult.Counts(5, 0, 0, 0), "2시간 11분"));
+                gui.validate();
+                snapshot(gui, "main-complete");
+                assertNothingClipped(gui, "수강 화면 (모두 봤을 때)");
+
+                // 가장 작은 창에 긴 이름과 많은 영상: 밀려나지 않고 줄어들며 목록만 스크롤된다
+                invoke(gui, "setRunning", boolean.class, true);
+                List<StudyItem> many = new ArrayList<>();
+                for (int i = 1; i <= 40; i++) {
+                    many.add(new StudyItem("데이터베이스시스템과 정보처리의 기초 및 응용 (2026-2학기)",
+                            i + "강. 정규화와 함수적 종속성, 그리고 무손실 분해를 이용한 스키마 설계", 27));
+                }
+                gui.onStudyItems(many);
+                gui.onStudyItem(0, StudyItem.State.PLAYING, null);
+                gui.onProgress(many.get(0).lecture() + " :: " + many.get(0).title(), 450, 71.0);
+                Dimension full = gui.getSize();
+                gui.setSize(gui.getMinimumSize());
+                gui.validate();
+                snapshot(gui, "main-minimum-running");
+                gui.setSize(full);
+                invoke(gui, "onStopped", RunResult.class,
+                        RunResult.endedEarly("중지했습니다", false, new RunResult.Counts(0, 0, 0, 0), "1분"));
 
                 // 가장 작게 줄였을 때: 설정 화면은 스크롤된다
-                invoke(gui, "onStopped");
                 invoke(gui, "showPage", String.class, "settings");
                 gui.setSize(gui.getMinimumSize());
                 gui.validate();
@@ -137,7 +201,8 @@ class UiSnapshotTest {
             assertNothingClipped(dialog[0], "추가 인증 창 (보낸 뒤)");
         });
 
-        prompt.failed("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
+        onEdt(() -> UiTestSupport.button(prompt, "confirmButton").doClick(0));
+        prompt.codeRejected("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
         onEdt(() -> snapshot(dialog[0], "two-factor-failed"));
 
         onEdt(() -> {
@@ -152,24 +217,23 @@ class UiSnapshotTest {
         });
     }
 
-    @Test
-    void lectureSelectionDialog() throws Exception {
-        onEdt(() -> {
-            List<String> titles = List.of("데이터베이스시스템", "알고리즘", "운영체제", "컴퓨터구조",
-                    "소프트웨어공학", "인공지능", "대학영어", "세계의역사");
-            JDialog dialog = LectureSelectionDialog.build(null, titles, List.of("알고리즘", "운영체제"));
-            try {
-                dialog.addNotify();
-                dialog.validate();
-                snapshot(dialog, "lecture-selection");
-                assertNothingClipped(dialog, "과목 선택 창");
-            } finally {
-                dialog.dispose();
-            }
-        });
-    }
-
     // ---------------------------------------------------------------- 도우미
+
+    // 끝난 결과는 어느 것이든 처음 창 크기에서 말줄임표 없이 보여야 한다
+    private static void assertResultsFit(GUI gui) throws Exception {
+        RunResult.Counts many = new RunResult.Counts(98, 12, 0, 0);
+        for (RunResult result : List.of(
+                RunResult.finished(new RunResult.Counts(98, 0, 0, 12), "12시간 52분"),
+                RunResult.finished(new RunResult.Counts(98, 0, 12, 0), "12시간 52분"),
+                RunResult.finished(new RunResult.Counts(98, 0, 0, 0), "12시간 52분"),
+                RunResult.endedEarly("하루 한도에 도달했습니다", false, many, "12시간 52분"),
+                RunResult.endedEarly("추가 인증을 취소해 종료했습니다", false, new RunResult.Counts(0, 0, 0, 0), "1분"),
+                RunResult.endedEarly("로그인하지 못해 종료했습니다", true, new RunResult.Counts(0, 0, 0, 0), "1분"))) {
+            invoke(gui, "onStopped", RunResult.class, result);
+            gui.validate();
+            assertNothingClipped(gui, result.headline());
+        }
+    }
 
     // 창의 내용을 2배 해상도로 그려 저장한다
     private static void snapshot(Window window, String name) throws Exception {

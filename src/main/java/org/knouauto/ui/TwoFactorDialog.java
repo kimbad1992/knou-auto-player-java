@@ -18,8 +18,8 @@ import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.Dialog;
 import java.awt.GridLayout;
 import java.awt.Insets;
@@ -34,6 +34,7 @@ import java.util.function.Supplier;
 /**
  * 추가 인증 번호를 입력받는 창.
  * <p>
+ * 지금 할 일 하나만 보여 준다: 이메일이면 번호를 받은 뒤에 인증번호 칸이 나오고, 검정 버튼이 그때마다 할 일을 맡는다.
  * 버튼을 누르면 할 일을 작업 스레드로 넘기고 결과를 기다린다. (브라우저는 작업 스레드만 다룬다)
  * 화면에 관한 것은 모두 EDT에서 처리한다.
  */
@@ -42,9 +43,9 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     private static final int CONTENT_WIDTH = 380;
     private static final int MARGIN = 22;
 
-    private static final String HINT_EMAIL = "'인증번호 받기'를 누르면 등록된 이메일로 번호를 보냅니다.";
-    private static final String HINT_APP = "방송대 통합인증 앱에 표시된 인증번호를 입력하세요.";
-    private static final String HINT_SENT = "이메일로 인증번호를 보냈습니다. 받은 번호를 입력해 주세요.";
+    private static final String INTRO = "한 번 인증하면 6개월 동안 다시 묻지 않습니다.";
+    private static final String EXPIRED = "인증 시간이 지났습니다. 인증번호를 다시 받아 주세요.";
+    private static final String UNKNOWN_FAILURE = "요청을 처리하지 못했습니다. 다시 시도해 주세요.";
     /** 남은 시간이 이보다 적으면 빨갛게 보인다 */
     private static final int HURRY_SECONDS = 30;
 
@@ -56,11 +57,15 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     private SegmentedControl methodChoice;
     private Card card;
     private JPanel emailRow;
+    private JPanel codeRow;
+    private JPanel errorRow;
+    /** 번호를 이미 보낸 뒤의 '다시 받기' */
     private JButton sendButton;
     private JTextField codeField;
     /** 인증번호 칸 안 오른쪽에 보이는 남은 시간 */
     private JLabel timerLabel;
-    private WrapText statusText;
+    private WrapText errorText;
+    /** 지금 할 일: 인증번호 받기 또는 인증하기 */
     private JButton confirmButton;
     private JButton cancelButton;
     private Timer countdown;
@@ -105,6 +110,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             busy = false;
             codeSent = true;
             sentBefore = true;
+            // 새 번호를 보내면 전에 받은 번호는 쓸 수 없다
+            codeField.setText("");
             startCountdown(secondsLeft);
             refresh();
             codeField.requestFocusInWindow();
@@ -112,16 +119,27 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     }
 
     @Override
+    public void codeRejected(String message) {
+        showFailure(message, true);
+    }
+
+    @Override
     public void failed(String message) {
+        showFailure(message, false);
+    }
+
+    private void showFailure(String message, boolean wrongCode) {
         SwingUtilities.invokeLater(() -> {
             if (dialog == null || cancelling) {
                 return;
             }
             busy = false;
             refresh();
-            showStatus(message == null || message.isBlank() ? "요청을 처리하지 못했습니다." : message, Theme.BAD);
-            codeField.requestFocusInWindow();
-            codeField.selectAll();
+            showError(message == null || message.isBlank() ? UNKNOWN_FAILURE : withoutPrefix(message), wrongCode);
+            if (codeField.isEnabled()) {
+                codeField.requestFocusInWindow();
+                codeField.selectAll();
+            }
         });
     }
 
@@ -153,27 +171,22 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
         int width = UIScale.scale(CONTENT_WIDTH);
 
-        JLabel title = Theme.title("추가 인증", 20f);
-        String account = userId == null || userId.isBlank() ? "" : userId.strip() + " 계정으로 ";
-        WrapText intro = new WrapText(account + "로그인하려면 본인 확인이 필요합니다.\n"
-                + "한 번 인증하면 이 프로그램에서는 6개월 동안 다시 묻지 않습니다.", width, Theme.MUTED);
+        JLabel title = Theme.title("추가 인증", Theme.SIZE_TITLE);
+        JLabel intro = Theme.muted(INTRO);
 
         methodChoice = new SegmentedControl("이메일", "통합인증 앱");
         methodChoice.addChangeListener(this::onMethodChanged);
 
         JLabel email = new JLabel(maskedEmail == null || maskedEmail.isBlank() ? "등록된 이메일" : maskedEmail.strip());
         email.setForeground(Theme.MUTED);
-        sendButton = new JButton("인증번호 받기");
-        sendButton.setMargin(new Insets(4, 12, 4, 12));
+        sendButton = Theme.textButton("다시 받기");
         sendButton.addActionListener(e -> send());
-        emailRow = Card.fieldRow("이메일", trailing(email, sendButton));
+        emailRow = Card.fieldRow("받는 곳", trailing(email, sendButton));
 
         codeField = new JTextField();
         Theme.styleField(codeField);
-        codeField.setFont(Theme.font(15f));
-        codeField.putClientProperty("JTextField.placeholderText", "받은 번호 입력");
         timerLabel = new JLabel();
-        timerLabel.setFont(Theme.semibold(12.5f));
+        timerLabel.setFont(Theme.semibold(Theme.SIZE_SMALL));
         timerLabel.setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(6), 0, UIScale.scale(10)));
         timerLabel.setVisible(false);
         codeField.putClientProperty("JTextField.trailingComponent", timerLabel);
@@ -195,13 +208,22 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         });
 
         card = new Card();
+        codeRow = Card.fieldRow("인증번호", codeField);
+        errorText = new WrapText("", Card.noteWidth(width), Theme.BAD);
+        errorRow = Card.noteRow(errorText);
+        errorRow.setVisible(false);
         card.addRow(emailRow);
-        card.addRow(Card.fieldRow("인증번호", codeField));
+        card.addRow(codeRow);
+        card.addRow(errorRow);
 
-        statusText = new WrapText(HINT_EMAIL, width, Theme.MUTED);
-
-        confirmButton = new JButton("확인");
-        confirmButton.addActionListener(e -> submit());
+        confirmButton = new JButton();
+        confirmButton.addActionListener(e -> {
+            if (needsCode()) {
+                send();
+            } else {
+                submit();
+            }
+        });
         Theme.fadeWhenDisabled(confirmButton, true);
         cancelButton = new JButton("취소");
         cancelButton.addActionListener(e -> cancel());
@@ -216,17 +238,20 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
         int margin = UIScale.scale(MARGIN);
-        content.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(18), margin, UIScale.scale(18), margin));
-        addStacked(content, title, 6);
+        content.setBorder(BorderFactory.createEmptyBorder(
+                Theme.titleBarHeight() + UIScale.scale(18), margin, UIScale.scale(18), margin));
+        // 단계마다 내용이 달라져도 창 너비는 그대로
+        addStacked(content, (JComponent) Box.createHorizontalStrut(width), 0);
+        addStacked(content, title, 4);
         addStacked(content, intro, 16);
         addStacked(content, methodChoice, 12);
-        addStacked(content, card, 10);
-        addStacked(content, statusText, 16);
+        addStacked(content, card, 16);
         addStacked(content, buttons, 0);
 
         dialog.setContentPane(content);
         dialog.getRootPane().registerKeyboardAction(e -> cancel(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.getRootPane().setDefaultButton(confirmButton);
         refresh();
         dialog.pack();
         return dialog;
@@ -253,10 +278,16 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         return methodChoice.getSelectedIndex() == 1 ? Method.APP : Method.EMAIL;
     }
 
+    // 인증번호를 받아야 하는지: 이메일로 받은 번호가 없거나 시간이 지났다
+    private boolean needsCode() {
+        return method() == Method.EMAIL && !codeSent;
+    }
+
     private void onMethodChanged() {
+        hideError();
+        // 이메일과 앱의 번호는 서로 다르다
+        codeField.setText("");
         refresh();
-        showHint();
-        dialog.pack();
         codeField.requestFocusInWindow();
     }
 
@@ -267,15 +298,15 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         busy = true;
         codeSent = false;
         stopCountdown();
+        hideError();
         refresh();
-        showStatus("인증번호를 보내는 중…", Theme.MUTED);
         actions.add(new SendEmail());
     }
 
     private void submit() {
         // 붙여 넣은 번호에 섞인 빈칸과 줄바꿈은 뺀다
         String code = codeField.getText().replaceAll("\\s+", "");
-        if (busy || code.isEmpty() || (method() == Method.EMAIL && !codeSent)) {
+        if (busy || code.isEmpty() || needsCode()) {
             return;
         }
         Method chosen = method();
@@ -285,8 +316,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             codeSent = false;
             stopCountdown();
         }
+        hideError();
         refresh();
-        showStatus("확인하는 중…", Theme.MUTED);
         actions.add(new Submit(chosen, code));
     }
 
@@ -298,55 +329,66 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         busy = true;
         stopCountdown();
         refresh();
-        showStatus("취소하는 중…", Theme.MUTED);
         actions.clear();
         actions.add(new Cancel());
     }
 
-    // 지금 상태에 맞게 누를 수 있는 것을 정한다
+    // 지금 상태에 맞게 보일 것과 누를 수 있는 것을 정한다
     private void refresh() {
         boolean emailMethod = method() == Method.EMAIL;
-        card.setRowVisible(emailRow, emailMethod);
+        boolean needsCode = needsCode();
+        emailRow.setVisible(emailMethod);
+        codeRow.setVisible(!emailMethod || sentBefore);
         methodChoice.setEnabled(!busy);
+        sendButton.setVisible(emailMethod && codeSent);
         sendButton.setEnabled(!busy);
-        sendButton.setText(sentBefore ? "다시 받기" : "인증번호 받기");
-        codeField.setEnabled(!busy);
-        boolean ready = !codeField.getText().isBlank() && (!emailMethod || codeSent);
-        confirmButton.setEnabled(!busy && ready);
+        codeField.setEnabled(!busy && !needsCode);
+        codeField.putClientProperty("JTextField.placeholderText", emailMethod ? "받은 번호" : "앱에 표시된 번호");
+
+        String next = needsCode ? sentBefore ? "인증번호 다시 받기" : "인증번호 받기" : "인증하기";
+        boolean waiting = busy && !cancelling;
+        confirmButton.setText(!waiting ? next : needsCode ? "보내는 중" : "확인하는 중");
+        confirmButton.setEnabled(!busy && (needsCode || !codeField.getText().isBlank()));
+        cancelButton.setText(cancelling ? "취소하는 중" : "취소");
         cancelButton.setEnabled(!cancelling);
-        // 지금 누를 버튼이 검정으로 보이고 Enter로 눌린다: 번호를 받기 전에는 '인증번호 받기', 그 뒤로는 '확인'
-        JButton next = emailMethod && !codeSent ? sendButton : confirmButton;
-        if (dialog.getRootPane().getDefaultButton() != next) {
-            dialog.getRootPane().setDefaultButton(next);
-        }
         showTimer();
+        fit();
     }
 
-    private void showHint() {
-        if (method() == Method.APP) {
-            showStatus(HINT_APP, Theme.MUTED);
-        } else if (codeSent) {
-            showStatus(HINT_SENT, Theme.INK_2);
-        } else {
-            showStatus(HINT_EMAIL, Theme.MUTED);
-        }
-    }
-
-    private void showStatus(String text, Color color) {
-        int before = statusText.getPreferredSize().height;
-        statusText.setForeground(color);
-        statusText.setText(text);
-        // 글이 길어져 줄이 늘면 창 높이를 맞춘다
-        if (statusText.getPreferredSize().height != before) {
+    // 줄이 늘거나 줄면 창 높이를 맞춘다
+    private void fit() {
+        // 바로 앞에서 잰 크기를 배치 관리자가 기억하고 있어, 새로 재게 한다
+        dialog.getContentPane().invalidate();
+        Dimension needed = dialog.getContentPane().getPreferredSize();
+        if (needed.height != dialog.getContentPane().getHeight()) {
             dialog.pack();
         }
+    }
+
+    /** @param wrongCode 인증번호 칸을 고쳐야 하는지 */
+    private void showError(String text, boolean wrongCode) {
+        errorText.setText(text);
+        errorRow.setVisible(true);
+        Theme.styleField(codeField, wrongCode);
+        codeField.getAccessibleContext().setAccessibleDescription(text);
+        fit();
+    }
+
+    private void hideError() {
+        errorRow.setVisible(false);
+        Theme.styleField(codeField);
+        codeField.getAccessibleContext().setAccessibleDescription(null);
+    }
+
+    // "인증 실패: 인증번호가 …"에서 앞머리를 뺀다. 무엇이 안 됐는지는 뒤에 나온다
+    private static String withoutPrefix(String message) {
+        return message.strip().replaceFirst("^[^:.]{1,12} 실패: *", "");
     }
 
     // ---------------------------------------------------------------- 남은 시간
 
     private void startCountdown(int secondsLeft) {
         stopCountdown();
-        showStatus(HINT_SENT, Theme.INK_2);
         if (secondsLeft <= 0) {
             // 사이트가 남은 시간을 알려 주지 않았다
             expiresAtNanos = 0;
@@ -371,7 +413,7 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             if (!busy) {
                 refresh();
                 if (method() == Method.EMAIL) {
-                    showStatus("인증 시간이 지났습니다. 인증번호를 다시 받아 주세요.", Theme.BAD);
+                    showError(EXPIRED, false);
                 }
             }
             return;

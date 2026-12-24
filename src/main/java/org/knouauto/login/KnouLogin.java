@@ -311,7 +311,7 @@ public final class KnouLogin {
         if (result.kind() == Kind.ALERT) {
             dismissAlert();
             log.status("추가 인증 대기 중");
-            prompt.failed(result.message().isEmpty() ? "인증에 실패했습니다." : result.message());
+            prompt.codeRejected(result.message().isEmpty() ? "인증하지 못했습니다. 번호를 확인해 주세요." : result.message());
             return false;
         }
         return true;

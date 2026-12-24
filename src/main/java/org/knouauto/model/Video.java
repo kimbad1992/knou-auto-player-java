@@ -1,6 +1,5 @@
 package org.knouauto.model;
 
-import java.util.Locale;
 
 public class Video {
     private String id;

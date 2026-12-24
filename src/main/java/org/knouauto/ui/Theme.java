@@ -23,20 +23,19 @@ import java.util.Map;
 /**
  * 화면 색·글꼴·모양.
  * <p>
- * 밝은 회색 단색 바탕 위에 바탕이 살짝 비치는 흰 카드를 놓는다. 조작부에는 색을 쓰지 않는다:
+ * 앵무새 깃털에서 가져온 옅은 푸른 회색 바탕 위에 흰 카드를 놓는다. 카드에는 그림자도 테두리도 두지 않고,
+ * 바탕과의 밝기 차이로만 나눈다. 조작부에는 색을 쓰지 않는다:
  * 누를 버튼·켜진 스위치·입력 중인 칸은 검정, 나머지는 밑이 비치는 회색이다.
- * 떠 있는 판({@link GlassPanel})만 밝은 가장자리와 그림자를 갖는다.
- * 색은 진행 막대에만 쓰고, 앵무새의 부리와 눈에서 가져왔다.
+ * 그림자는 고르는 조작부의 손잡이에만 둔다. 아래 막대({@link BottomBar})도 카드와 같은 면이다.
+ * 색은 지금 재생 중인 것(진행 막대, 목록의 재생 표시)에만 쓰고, 앵무새에서 가져왔다.
  */
 public final class Theme {
 
     // 바탕과 면
-    public static final Color BACKGROUND = new Color(0xF5F5F7);
+    public static final Color BACKGROUND = new Color(0xECEFF3);
     public static final Color SURFACE = Color.WHITE;
-    /** 카드: 바탕의 빛이 살짝 비치는 흰 면 */
-    public static final Color CARD = new Color(255, 255, 255, 178);
-    /** 떠 있는 판: 카드보다 조금 더 비친다 */
-    public static final Color GLASS = new Color(255, 255, 255, 150);
+    /** 카드와 아래 막대 */
+    public static final Color CARD = Color.WHITE;
     /** 줄 사이의 가는 선 */
     public static final Color LINE = new Color(60, 60, 67, 28);
     /** 조작부의 바탕: 입력란, 보조 버튼, 꺼진 스위치 (밑이 비치는 회색 12% / 20% / 30%) */
@@ -62,16 +61,24 @@ public final class Theme {
     // 오류 안내
     public static final Color BAD = new Color(0xD1242F);
 
-    // 진행 막대: 아이콘의 부리(빨강)에서 눈 테두리(호박색)까지
-    public static final Color[] RUN = {new Color(0xD83A42), new Color(0xF0683A), new Color(0xF2A33C)};
-    public static final float[] RUN_STOPS = {0f, 0.55f, 1f};
+    /** 지금 재생 중인 것: 앵무새 부리(빨강)와 눈 테두리(호박색)의 사이. 오류의 빨강과 헷갈리지 않게 부리색을 그대로 쓰지 않는다 */
+    public static final Color RUN = new Color(0xE8622C);
+    /** 진행 막대의 앞쪽 끝: 앵무새 눈 테두리의 호박색. 흰 바탕에서 옅으므로 글자나 아이콘에는 쓰지 않는다 */
+    public static final Color RUN_TIP = new Color(0xF2B04E);
+
+    // 글자 크기는 넷만 쓴다. 더 나눌 때는 굵기와 색으로. 가장 궁금한 숫자 하나만 예외로 크게 쓴다
+    /** 남은 시간의 숫자. 한 화면에 한 번만 */
+    public static final float SIZE_NUMBER = 40f;
+    /** 화면마다 하나 두는, 가장 먼저 볼 글 */
+    public static final float SIZE_HEADLINE = 22f;
+    /** 앱 이름과 창 제목 */
+    public static final float SIZE_TITLE = 17f;
+    public static final float SIZE_BODY = 14f;
+    public static final float SIZE_SMALL = 13f;
 
     // 모서리 (지름이 아니라 반지름)
     public static final int RADIUS_FIELD = 9;
     public static final int RADIUS_CARD = 14;
-    public static final int RADIUS_GLASS = 28;
-
-    private static final float BASE_SIZE = 14f;
 
     private static Font regular;
     private static Font semibold;
@@ -102,10 +109,10 @@ public final class Theme {
         if (regular == null) {
             return;
         }
-        UIManager.put("defaultFont", regular.deriveFont(BASE_SIZE));
+        UIManager.put("defaultFont", regular.deriveFont(SIZE_BODY));
         if (semibold != null) {
-            UIManager.put("semibold.font", semibold.deriveFont(BASE_SIZE));
-            UIManager.put("h4.font", semibold.deriveFont(BASE_SIZE));
+            UIManager.put("semibold.font", semibold.deriveFont(SIZE_BODY));
+            UIManager.put("h4.font", semibold.deriveFont(SIZE_BODY));
         }
     }
 
@@ -148,7 +155,7 @@ public final class Theme {
         UIManager.put("Button.default.focusedBackground", ACT_HOVER);
         UIManager.put("Button.default.boldText", false);
         if (semibold != null) {
-            UIManager.put("Button.font", semibold.deriveFont(BASE_SIZE));
+            UIManager.put("Button.font", semibold.deriveFont(SIZE_BODY));
         }
         UIManager.put("Button.toolbar.hoverBackground", FILL);
         UIManager.put("Button.toolbar.pressedBackground", FILL_STRONG);
@@ -162,14 +169,11 @@ public final class Theme {
             UIManager.put(field + ".focusedBackground", SURFACE);
             UIManager.put(field + ".disabledBackground", FILL);
             UIManager.put(field + ".inactiveForeground", MUTED);
-            UIManager.put(field + ".placeholderForeground", FAINT);
+            UIManager.put(field + ".placeholderForeground", MUTED);
         }
-        // 다시 확인할 칸: 붉은 테두리
-        UIManager.put("Component.error.borderColor", new Color(0xD1, 0x24, 0x2F, 0x73));
-        UIManager.put("Component.error.focusedBorderColor", BAD);
         // 비밀번호: 눈 모양 버튼으로 입력한 글자를 잠깐 확인할 수 있다
         UIManager.put("PasswordField.showRevealButton", true);
-        UIManager.put("PasswordField.revealIconColor", FAINT);
+        UIManager.put("PasswordField.revealIconColor", MUTED);
 
         // 체크박스: 둥글고, 체크하면 검정
         UIManager.put("CheckBox.arc", 999);
@@ -220,7 +224,7 @@ public final class Theme {
         return fallback != null ? fallback : new Font(Font.SANS_SERIF, Font.PLAIN, 13);
     }
 
-    /** 창마다 하나 두는 큰 제목 */
+    /** 제목 */
     public static JLabel title(String text, float size) {
         JLabel label = new JLabel(text);
         label.setFont(semibold(size));
@@ -231,15 +235,26 @@ public final class Theme {
     /** 카드 위에 두는 작은 제목 */
     public static JLabel heading(String text) {
         JLabel label = new JLabel(text);
-        label.setFont(semibold(13f));
+        label.setFont(semibold(SIZE_SMALL));
         label.setForeground(INK_2);
         return label;
+    }
+
+    /** 바탕 없이 글자만 있는 버튼: 가장 덜 중요한 일에 쓴다 */
+    public static JButton textButton(String text) {
+        JButton button = new JButton(text);
+        button.putClientProperty("JButton.buttonType", "toolBarButton");
+        button.putClientProperty("JComponent.minimumWidth", 0);
+        button.setMargin(new Insets(4, 8, 4, 8));
+        button.setFont(font(SIZE_SMALL));
+        button.setForeground(MUTED);
+        return button;
     }
 
     /** 보조 설명 */
     public static JLabel muted(String text) {
         JLabel label = new JLabel(text);
-        label.setFont(font(12.5f));
+        label.setFont(font(SIZE_SMALL));
         label.setForeground(MUTED);
         return label;
     }
@@ -264,9 +279,15 @@ public final class Theme {
 
     /** 입력 중인 칸에 검정 테두리와 옅은 테두리 번짐을 준다. */
     public static void styleField(JComponent field) {
+        styleField(field, false);
+    }
+
+    /** @param wrong 다시 입력해야 하는 칸이면 붉은 테두리 */
+    public static void styleField(JComponent field, boolean wrong) {
         field.putClientProperty("FlatLaf.style",
-                "borderColor: #0000; disabledBorderColor: #0000"
-                        + "; focusedBorderColor: " + hex(INK) + "; focusColor: #1d1d1f24"
+                "borderColor: " + (wrong ? hex(BAD) : "#0000") + "; disabledBorderColor: #0000"
+                        + "; focusedBorderColor: " + hex(wrong ? BAD : INK)
+                        + "; focusColor: " + (wrong ? hex(BAD) + "24" : "#1d1d1f24")
                         + "; focusWidth: 2; innerFocusWidth: 0");
     }
 
@@ -288,17 +309,25 @@ public final class Theme {
 
     /**
      * 창의 제목 표시줄을 바탕과 같은 색으로 하고 제목 글자를 숨긴다. (제목은 창 안에 크게 쓴다)
+     * macOS에서는 내용이 제목 표시줄 밑까지 이어지므로, 내용의 맨 위를 {@link #titleBarHeight()}만큼 비워야 한다.
      * 창을 화면에 띄우기 전에 호출. 지원하지 않는 환경에서는 운영체제의 제목 표시줄이 그대로 쓰인다.
      */
     public static void styleWindow(Window window, JRootPane rootPane) {
         window.setBackground(BACKGROUND);
         if (isMac()) {
+            // 제목 표시줄만 투명하게 하면 운영체제가 조금 밝게 칠해 층이 진다. 내용을 그 밑까지 깔아 한 면으로 만든다
+            rootPane.putClientProperty("apple.awt.fullWindowContent", true);
             rootPane.putClientProperty("apple.awt.transparentTitleBar", true);
             rootPane.putClientProperty("apple.awt.windowTitleVisible", false);
         } else {
             rootPane.putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_TITLE, false);
             rootPane.putClientProperty(FlatClientProperties.TITLE_BAR_SHOW_ICON, false);
         }
+    }
+
+    /** 내용 위에 겹쳐 보이는 제목 표시줄의 높이. 겹치지 않는 운영체제에서는 0 */
+    public static int titleBarHeight() {
+        return isMac() ? 28 : 0;
     }
 
     /** 색을 "#rrggbb" 로 */

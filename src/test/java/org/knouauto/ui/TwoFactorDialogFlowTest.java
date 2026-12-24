@@ -74,6 +74,12 @@ class TwoFactorDialogFlowTest {
         }
 
         @Override
+        public void codeRejected(String message) {
+            dialog.codeRejected(message);
+            events.add("rejected");
+        }
+
+        @Override
         public void failed(String message) {
             dialog.failed(message);
             events.add("failed");
@@ -114,7 +120,7 @@ class TwoFactorDialogFlowTest {
             });
 
             prompt.expect("open");
-            onEdt(() -> button(prompt.dialog, "sendButton").doClick(0));
+            onEdt(() -> button(prompt.dialog, "confirmButton").doClick(0));
             prompt.expect("sent");
 
             // 틀린 번호: 사이트의 실패 사유가 창에 나오고 다시 입력할 수 있다
@@ -123,7 +129,7 @@ class TwoFactorDialogFlowTest {
                 assertTrue(button(prompt.dialog, "confirmButton").isEnabled());
                 button(prompt.dialog, "confirmButton").doClick(0);
             });
-            prompt.expect("failed");
+            prompt.expect("rejected");
 
             onEdt(() -> {
                 assertNotNull(field(prompt.dialog, "dialog"));

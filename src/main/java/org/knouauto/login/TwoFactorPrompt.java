@@ -50,7 +50,10 @@ public interface TwoFactorPrompt {
      */
     void emailSent(String message, int secondsLeft);
 
-    /** 방금 한 일이 실패했다. 다시 시도할 수 있다. */
+    /** 사이트가 인증번호를 받아들이지 않았다. 번호를 고쳐 다시 시도할 수 있다. */
+    void codeRejected(String message);
+
+    /** 방금 한 일이 다른 까닭으로 실패했다. (응답 없음, 보내지 못함 등) 다시 시도할 수 있다. */
     void failed(String message);
 
     /** 창을 닫는다. (성공·취소·중지 어느 경우든 마지막에 한 번 호출) */

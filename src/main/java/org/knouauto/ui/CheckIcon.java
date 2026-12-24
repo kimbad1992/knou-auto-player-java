@@ -14,7 +14,7 @@ import java.awt.Graphics2D;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 
-/** 목록에서 여러 개를 고를 때 쓰는 둥근 체크 표시. 고르면 검정으로 채워진다. */
+/** 목록에서 여러 개를 고를 때 쓰는 둥근 체크 표시. 고르지 않으면 빈 동그라미, 고르면 검정으로 채워지고 체크가 생긴다. */
 final class CheckIcon implements Icon {
 
     private static final int SIZE = 22;
@@ -40,20 +40,22 @@ final class CheckIcon implements Icon {
             float size = UIScale.scale((float) SIZE);
 
             if (c.isFocusOwner() && c.isEnabled()) {
+                // 안을 채우지 않는다: 고르지 않은 빈 동그라미가 고른 것처럼 보이지 않게
                 float margin = UIScale.scale((float) FOCUS_MARGIN);
                 g2.setColor(Theme.focusRing());
-                g2.fill(new Ellipse2D.Float(x - margin, y - margin, size + margin * 2, size + margin * 2));
+                g2.setStroke(new BasicStroke(margin));
+                g2.draw(new Ellipse2D.Float(x - margin / 2, y - margin / 2, size + margin, size + margin));
             }
 
-            Color fill;
-            if (!c.isEnabled()) {
-                fill = model.isSelected() ? Theme.ACT_FADED : Theme.FILL;
-            } else if (model.isSelected()) {
-                fill = Theme.ACT;
-            } else {
-                fill = model.isRollover() ? Theme.FILL_PRESSED : Theme.FILL_STRONG;
+            if (!model.isSelected()) {
+                float line = UIScale.scale(1.5f);
+                g2.setColor(!c.isEnabled() ? Theme.DISABLED : model.isRollover() ? Theme.MUTED : Theme.FAINT);
+                g2.setStroke(new BasicStroke(line));
+                g2.draw(new Ellipse2D.Float(x + line / 2, y + line / 2, size - line, size - line));
+                return;
             }
-            g2.setColor(fill);
+
+            g2.setColor(c.isEnabled() ? Theme.ACT : Theme.ACT_FADED);
             g2.fill(new Ellipse2D.Float(x, y, size, size));
 
             g2.setColor(Color.WHITE);
