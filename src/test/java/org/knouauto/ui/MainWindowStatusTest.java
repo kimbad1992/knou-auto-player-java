@@ -259,6 +259,7 @@ class MainWindowStatusTest {
         onEdt(() -> invoke(gui, "setRunning", boolean.class, true));
         setField(autoPlayer, "watchedThisRun", watched);
         setField(autoPlayer, "failedThisRun", failed);
+        setField(autoPlayer, "reachedEnd", true);
         setField(autoPlayer, "runStartedAt", System.currentTimeMillis() - 6_720_000L);
         Method summarize = AutoPlayer.class.getDeclaredMethod("logRunSummary", boolean.class);
         summarize.setAccessible(true);

@@ -14,7 +14,15 @@ class RunResultTest {
     void everyVideoWatched() {
         RunResult result = RunResult.finished(new Counts(5, 0, 0, 0), "2시간 3분");
         assertEquals("영상을 모두 시청했습니다 · 5개 시청 · 2시간 3분", result.logLine());
-        assertFalse(result.problem());
+        assertTrue(result.complete());
+    }
+
+    @Test
+    void mixedCountsAddUp() {
+        assertEquals("영상 1개를 보지 못했습니다 · 6개 중 3개 시청, 2개 건너뜀, 1개 종료 미확인 · 1시간",
+                RunResult.finished(new Counts(3, 1, 2, 1), "1시간").logLine());
+        assertEquals("일일 수강 한도에 도달해 종료했습니다 · 3개 시청, 1개 종료 미확인 · 1시간",
+                RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, new Counts(3, 0, 0, 1), "1시간").logLine());
     }
 
     @Test
@@ -29,6 +37,7 @@ class RunResultTest {
         RunResult result = RunResult.finished(new Counts(4, 0, 2, 0), "1시간");
         assertEquals("영상 2개를 건너뛰었습니다 · 6개 중 4개 시청 · 1시간", result.logLine());
         assertFalse(result.problem());
+        assertFalse(result.complete());
     }
 
     @Test

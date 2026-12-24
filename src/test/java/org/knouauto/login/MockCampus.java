@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * U-KNOU 캠퍼스 로그인(아이디 탭 + 추가 인증)을 흉내 내는 로컬 서버.
+ * U-KNOU 캠퍼스 로그인(아이디 탭 + 추가 인증)과 강의실(강의 목록, 재생 창)을 흉내 내는 로컬 서버.
  * <p>
  * 서버 응답 형식은 실제 로그인 화면의 스크립트(fido-login.js)가 기대하는 형식을 따랐다.
  * 로그인 화면은 두 가지 중 하나를 쓴다.
@@ -59,6 +59,38 @@ public final class MockCampus implements AutoCloseable {
         NATIVE_ALERT
     }
 
+    /** 강의실에 보일 과목 */
+    public record Course(String title, List<Clip> clips) {
+    }
+
+    /**
+     * 과목 안의 영상.
+     *
+     * @param studied 목록에 "N분 / M분"으로 보일 학습 시간. 없으면 빈 문자열
+     */
+    public record Clip(String title, ClipKind kind, String studied) {
+        public Clip(String title, ClipKind kind) {
+            this(title, kind, "");
+        }
+    }
+
+    public enum ClipKind {
+        /** 길이 2초. 재생 버튼을 누르면 재생되고, 학습 종료를 확인하는 창이 뜬다 */
+        PLAYABLE,
+        /** 이미 수강을 마침 */
+        WATCHED,
+        /** 아직 열리지 않음 */
+        WAITING,
+        /** 재생 버튼이 나오지 않는다 */
+        NO_PLAY_BUTTON,
+        /** 재생은 되지만 학습 종료를 확인하는 창이 뜨지 않는다 */
+        NO_END_CONFIRM,
+        /** 하루 수강 한도를 넘었다는 알림이 뜬다 */
+        OVER_LIMIT,
+        /** 재생 창이 오래 비어 있다 (준비하는 중에 멈춘 상황) */
+        NEVER_READY
+    }
+
     private static final class Session {
         String userId;
         boolean passwordChecked;
@@ -82,6 +114,10 @@ public final class MockCampus implements AutoCloseable {
     public volatile Rejection rejection = Rejection.PAGE_MESSAGE;
     /** 로그인 요청을 받아도 아무 일도 일어나지 않는다 (응답 없음 상황) */
     public volatile boolean ignoreLogin = false;
+    /** 처음 로그인할 때 추가 인증을 요구한다 */
+    public volatile boolean twoFactorRequired = true;
+    /** 강의실에 보일 과목 */
+    public volatile List<Course> courses = List.of();
     /** 이메일 인증번호 전송이 실패한다 */
     public volatile boolean failSending = false;
     /** 비밀번호 확인 뒤, 추가 인증이 필요한지 묻는 요청이 서버 오류로 실패한다 */
@@ -167,7 +203,7 @@ public final class MockCampus implements AutoCloseable {
                         exchange.getResponseHeaders().set("Content-Type", "text/html; charset=UTF-8");
                         exchange.sendResponseHeaders(500, body.length);
                         exchange.getResponseBody().write(body);
-                    } else if (session.passwordChecked && hasSkipCookie(exchange)) {
+                    } else if (session.passwordChecked && (!twoFactorRequired || hasSkipCookie(exchange))) {
                         session.signedIn = true;
                         twoFactorSkipped.incrementAndGet();
                         json(exchange, "{\"needAdditionalAuth\":false}");
@@ -227,12 +263,13 @@ public final class MockCampus implements AutoCloseable {
                         + "<title>포털</title></head><body><h1 id=\"portal\">포털</h1></body></html>");
                 case STUDY_PATH -> {
                     if (session.signedIn) {
-                        html(exchange, "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\">"
-                                + "<title>강의실</title></head><body><h1 id=\"study\">강의실</h1></body></html>");
+                        html(exchange, studyPage());
                     } else {
                         redirect(exchange, LOGIN_PATH);
                     }
                 }
+                case "/mock/player" -> html(exchange, playerPage(clip(exchange)));
+                case "/mock/vod" -> html(exchange, vodPage(clip(exchange)));
                 default -> {
                     // 실제 화면의 스크립트가 부르는 부가 요청(다국어 파일 등)은 없는 것으로 답한다
                     exchange.sendResponseHeaders(404, -1);
@@ -260,6 +297,70 @@ public final class MockCampus implements AutoCloseable {
         } else {
             html(exchange, loginPage(false, "", WRONG_PASSWORD_MESSAGE));
         }
+    }
+
+    // ---------------------------------------------------------------- 강의실
+
+    // 프로그램이 찾는 요소(LectureSelector, PlayerSelector)만 갖춘 화면
+    private String studyPage() {
+        StringBuilder page = new StringBuilder("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\">"
+                + "<title>강의실</title></head><body><h1 id=\"study\">강의실</h1>");
+        List<Course> list = courses;
+        for (int c = 0; c < list.size(); c++) {
+            page.append("<div class=\"lecture-progress-item inactive\" id=\"lecture-").append(c)
+                    .append("\"><span class=\"lecture-title\">").append(list.get(c).title()).append("</span>")
+                    .append("<a id=\"btn-toggle-").append(c).append("\" href=\"#\" onclick=\"")
+                    .append("var b=this.nextElementSibling;b.style.display=b.style.display?'':'none';return false\">펼치기</a>")
+                    .append("<div class=\"lecture-progress-item-body\" style=\"display:none\"><ul class=\"lecture-list\">");
+            List<Clip> clips = list.get(c).clips();
+            for (int v = 0; v < clips.size(); v++) {
+                Clip clip = clips.get(v);
+                page.append("<li id=\"clip-").append(c).append('-').append(v).append("\"><span class=\"lecture-title\">")
+                        .append(clip.title()).append("</span> <span>").append(clip.studied()).append("</span>")
+                        .append("<a class=\"ch").append(clip.kind() == ClipKind.WATCHED ? " on" : "").append("\"></a>")
+                        .append("<fieldset><a class=\"ch on\"></a></fieldset>")
+                        .append(clip.kind() == ClipKind.WAITING ? "<span class=\"con-waiting\">대기</span>" : "")
+                        .append("<a class=\"btn lecture-view\" href=\"#\" onclick=\"window.open('/mock/player?c=").append(c)
+                        .append("&v=").append(v).append("','player','width=800,height=600');return false\">강의보기</a></li>");
+            }
+            page.append("</ul></div></div>");
+        }
+        return page.append("</body></html>").toString();
+    }
+
+    private static String playerPage(Clip clip) {
+        String query = "/mock/vod?" + "kind=" + clip.kind();
+        String frame = "<iframe id=\"ifrmVODPlayer_0\" width=\"600\" height=\"400\" src=\"" + query + "\"></iframe>";
+        return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\"><title>재생</title></head><body>"
+                + switch (clip.kind()) {
+            case OVER_LIMIT -> "<script>setTimeout(function(){alert('일일 수강 한도를 초과하였습니다.')},50)</script>";
+            case NEVER_READY -> "";
+            default -> frame;
+        } + "<script>function fnStudyEnd(){"
+                + (clip.kind() == ClipKind.NO_END_CONFIRM ? "" : "alert('학습을 종료합니다.');") + "window.close();}</script>"
+                + "</body></html>";
+    }
+
+    private static String vodPage(Clip clip) {
+        String button = clip.kind() == ClipKind.NO_PLAY_BUTTON ? ""
+                : "<button class=\"jw-icon-display2\" onclick=\"state='playing'\">재생</button>";
+        return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\"></head><body>" + button
+                + "<button id=\"wp_elearning_seek\">이어보기</button>"
+                + "<script>var state='idle';function jwplayer(){return{getState:function(){return state},"
+                + "getPosition:function(){return 1},getDuration:function(){return 2},"
+                + "play:function(){state='playing'},pause:function(){state='paused'}}}</script></body></html>";
+    }
+
+    private Clip clip(HttpExchange exchange) {
+        Map<String, String> query = new HashMap<>();
+        for (String pair : exchange.getRequestURI().getQuery().split("&")) {
+            String[] parts = pair.split("=", 2);
+            query.put(parts[0], parts[1]);
+        }
+        if (query.containsKey("kind")) {
+            return new Clip("", ClipKind.valueOf(query.get("kind")));
+        }
+        return courses.get(Integer.parseInt(query.get("c"))).clips().get(Integer.parseInt(query.get("v")));
     }
 
     // ---------------------------------------------------------------- 로그인 화면

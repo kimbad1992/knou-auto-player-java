@@ -52,6 +52,10 @@ public class AutoPlayer {
     // 목록의 분은 내림이라 기준에 살짝 못 미칠 수 있어, 목록 기준으로 남은 시간을 볼 때는 이만큼 더 듣는다
     public static final long PROGRESS_MARGIN_SEC = 60L;
 
+    // 테스트에서만 모의 사이트 주소로 바꾼다
+    private String loginUrl = LOGIN_URL;
+    private String studyUrl = STUDY_URL;
+
     // 종료 훅(다른 스레드)에서도 읽으므로 volatile
     private volatile WebDriver driver;
     private WebDriverWait wait;
@@ -80,6 +84,7 @@ public class AutoPlayer {
     private boolean limitHit = false;
     private String stopReason;   // null이면 정상 종료
     private boolean stoppedByProblem = false;
+    private boolean reachedEnd = false;   // 고른 과목의 목록을 끝까지 다뤘다
     private long runStartedAt;
 
     public AutoPlayer(ColorLogger log) {
@@ -125,6 +130,7 @@ public class AutoPlayer {
                     limitHit = false;
                     stopReason = null;
                     stoppedByProblem = false;
+                    reachedEnd = false;
                     expandClickedAt.clear();
                     runStartedAt = System.currentTimeMillis();
                     doOverLimit = overLimit;
@@ -219,7 +225,7 @@ public class AutoPlayer {
                 log.status(text);
             }
         };
-        new KnouLogin(driver, LOGIN_URL, STUDY_URL, new TwoFactorDialog(AutoPlayer::findMainWindow), loginLog,
+        new KnouLogin(driver, loginUrl, studyUrl, new TwoFactorDialog(AutoPlayer::findMainWindow), loginLog,
                 KnouLogin.Timeouts.defaults()).login(userId, userPassword);
         log.info("로그인 완료");
         if (loginSuccessCallback != null) {
@@ -230,6 +236,8 @@ public class AutoPlayer {
 
     // SwingWorker의 작업 완료 / 예외로 인한 작업 종료시 호출
     private void cleanup() {
+        // 중지로 끊긴 스레드에는 중단 표시가 남아 있어, 그대로 두면 학습 종료와 브라우저 종료 요청도 바로 끊긴다
+        Thread.interrupted();
         if (isPlayingVideo) {
             try {
                 endVideo(); // 비디오 재생 중이면 종료 처리
@@ -259,6 +267,11 @@ public class AutoPlayer {
         if (worker != null && !worker.isDone()) {
             worker.cancel(true); // 작업 취소
         }
+    }
+
+    // 중지를 눌러 작업이 끊겼는지. 이때 나는 오류는 영상의 실패가 아니다
+    private boolean isStopping() {
+        return worker.isCancelled() || Thread.currentThread().isInterrupted();
     }
 
     private void endByProblem(String reason) {
@@ -381,8 +394,10 @@ public class AutoPlayer {
                 log.info("볼 영상 총 " + notWatchedVideoCount + "개");
             }
         } catch (Exception e) {
-            log.error("강의 목록을 불러오지 못했습니다: " + e.getMessage());
-            endByProblem("오류로 종료했습니다");
+            if (!isStopping()) {
+                log.error("강의 목록을 불러오지 못했습니다: " + e.getMessage());
+                endByProblem("오류로 종료했습니다");
+            }
         }
 
         return lectureList;
@@ -503,6 +518,9 @@ public class AutoPlayer {
                         switchToPopupWindow();
                         playerFrames = findPlayerFrames();
                     } catch (Exception ex) {
+                        if (isStopping()) {
+                            return;
+                        }
                         log.error("× " + label + " · 열지 못했습니다: " + ex.getMessage());
                         failedThisRun++;
                         continue;
@@ -510,6 +528,9 @@ public class AutoPlayer {
                 } catch (InterruptedException e) {
                     return;
                 } catch (Exception e) {
+                    if (isStopping()) {
+                        return;
+                    }
                     log.error("× " + label + " · 열지 못했습니다: " + e.getMessage());
                     failedThisRun++;
                     continue;
@@ -534,6 +555,7 @@ public class AutoPlayer {
                 }
             }
         }
+        reachedEnd = true;
     }
 
     /**
@@ -612,6 +634,9 @@ public class AutoPlayer {
             String player = count > 1 ? "플레이어 " + (i + 1) + "/" + count : null;
 
             if (!startPlayer(frame)) {
+                if (isStopping()) {
+                    throw new InterruptedException();
+                }
                 if (player != null) {
                     log.warn("    " + player + " · 재생 버튼이 없어 건너뜁니다.");
                     continue;
@@ -957,13 +982,15 @@ public class AutoPlayer {
             result = RunResult.endedEarly(stopReason, stoppedByProblem, counts, duration);
         } else if (limitHit) {
             result = RunResult.endedEarly("일일 수강 한도에 도달해 종료했습니다", false, counts, duration);
+        } else if (!reachedEnd) {
+            result = RunResult.endedEarly("오류로 종료했습니다", true, counts, duration);
         } else {
             result = RunResult.finished(counts, duration);
         }
 
         if (result.problem()) {
             log.error(result.logLine());
-        } else if (!cancelled && stopReason == null && !limitHit && watchedThisRun > 0 && skippedThisRun == 0) {
+        } else if (result.complete()) {
             log.success(result.logLine());
         } else {
             log.info(result.logLine());
