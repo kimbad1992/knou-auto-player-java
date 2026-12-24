@@ -74,6 +74,12 @@ class TwoFactorDialogFlowTest {
         }
 
         @Override
+        public void codeRejected(String message) {
+            dialog.codeRejected(message);
+            events.add("rejected");
+        }
+
+        @Override
         public void failed(String message) {
             dialog.failed(message);
             events.add("failed");
@@ -123,7 +129,7 @@ class TwoFactorDialogFlowTest {
                 assertTrue(button(prompt.dialog, "confirmButton").isEnabled());
                 button(prompt.dialog, "confirmButton").doClick(0);
             });
-            prompt.expect("failed");
+            prompt.expect("rejected");
 
             onEdt(() -> {
                 assertNotNull(field(prompt.dialog, "dialog"));

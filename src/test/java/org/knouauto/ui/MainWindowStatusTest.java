@@ -121,10 +121,12 @@ class MainWindowStatusTest {
     void rejectedAccountTakesPriorityOverResult() throws Exception {
         onEdt(() -> setField(gui, "loginRejected", true));
         AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
+        setField(autoPlayer, "stopCause", "5회 틀려 계정이 잠겼습니다.");
         invoke(autoPlayer, "endByProblem", String.class, "로그인하지 못해 종료했습니다");
         finishRun(0, 0);
         JComponent errorRow = (JComponent) field(gui, "accountErrorRow");
         assertTrue(errorRow.isVisible(), "입력칸 바로 밑에서 알린다");
+        assertEquals("5회 틀려 계정이 잠겼습니다.", ((WrapText) field(gui, "accountError")).getText(), "사이트가 말한 까닭 그대로");
         assertEquals("tester01", label("statusLabel"), "지난 실패 대신 다시 시작할 수 있는 상태");
 
         // 고치기 시작하면 지난 실패가 다시 나오지 않는다

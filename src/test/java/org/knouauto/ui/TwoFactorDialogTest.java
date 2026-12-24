@@ -124,7 +124,7 @@ class TwoFactorDialogTest {
         });
         prompt.awaitAction();
 
-        prompt.failed("인증 실패: 인증번호가 일치하지 않습니다.");
+        prompt.codeRejected("인증 실패: 인증번호가 일치하지 않습니다.");
         onEdt(() -> {
             assertTrue(row("errorRow").getHeight() > 0, "창이 늘어나 까닭이 실제로 보인다");
             assertEquals("인증번호가 일치하지 않습니다.", error(), "까닭만 보인다");
@@ -136,6 +136,50 @@ class TwoFactorDialogTest {
             assertFalse(row("errorRow").isVisible(), "다시 확인하는 동안 지난 실패는 사라진다");
         });
         assertEquals(new Submit(Method.EMAIL, "135790"), prompt.awaitAction());
+    }
+
+    // 응답이 없었을 뿐이면 번호가 틀린 것처럼 표시하지 않는다
+    @Test
+    void onlyRejectedCodeIsMarkedWrong() throws Exception {
+        sendCode(175);
+        onEdt(() -> {
+            text(prompt, "codeField").setText("135790");
+            button(prompt, "confirmButton").doClick(0);
+        });
+        prompt.awaitAction();
+        prompt.failed("인증 확인 응답이 없습니다. 다시 시도해 주세요.");
+        onEdt(() -> {
+            assertTrue(row("errorRow").getHeight() > 0);
+            assertFalse(markedWrong());
+            assertEquals("135790", text(prompt, "codeField").getText(), "그대로 다시 시도할 수 있다");
+            button(prompt, "confirmButton").doClick(0);
+        });
+        prompt.awaitAction();
+        prompt.codeRejected("인증 실패: 인증번호가 일치하지 않습니다.");
+        onEdt(() -> assertTrue(markedWrong()));
+    }
+
+    // 새 번호를 받거나 방법을 바꾸면 전에 넣은 번호는 쓸 수 없다
+    @Test
+    void oldCodeIsClearedWhenItNoLongerApplies() throws Exception {
+        sendCode(175);
+        onEdt(() -> {
+            text(prompt, "codeField").setText("111111");
+            button(prompt, "sendButton").doClick(0);
+        });
+        prompt.awaitAction();
+        prompt.emailSent("발송되었습니다.", 175);
+        onEdt(() -> {
+            assertEquals("", text(prompt, "codeField").getText());
+            assertFalse(button(prompt, "confirmButton").isEnabled());
+            text(prompt, "codeField").setText("222222");
+            ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
+            assertEquals("", text(prompt, "codeField").getText());
+        });
+    }
+
+    private boolean markedWrong() throws Exception {
+        return String.valueOf(text(prompt, "codeField").getClientProperty("FlatLaf.style")).contains(Theme.hex(Theme.BAD));
     }
 
     @Test
@@ -164,7 +208,7 @@ class TwoFactorDialogTest {
         assertEquals(new Submit(Method.APP, "111111"), prompt.awaitAction());
 
         // 사이트는 인증 방법을 바꾸면 이메일로 보낸 번호를 버린다: 이메일로 돌아오면 다시 받아야 한다
-        prompt.failed("인증 실패: 인증번호가 일치하지 않습니다.");
+        prompt.codeRejected("인증 실패: 인증번호가 일치하지 않습니다.");
         onEdt(() -> {
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(0);
             assertEquals("인증번호 다시 받기", button(prompt, "confirmButton").getText());

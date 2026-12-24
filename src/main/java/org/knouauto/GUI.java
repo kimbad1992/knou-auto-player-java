@@ -19,6 +19,7 @@ import org.knouauto.ui.SegmentedControl;
 import org.knouauto.ui.StudyPage;
 import org.knouauto.ui.Theme;
 import org.knouauto.ui.ToggleSwitch;
+import org.knouauto.ui.WrapText;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -65,6 +66,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private static final String KEY_WINDOW_HEIGHT = "windowHeight";
 
     private static final int MARGIN = 20;
+    // 입력칸 밑의 오류가 차지할 너비. 기본 문구가 한 줄에 들어간다
+    private static final int ACCOUNT_ERROR_WIDTH = 300;
     private static final int SECTION_GAP = 16;
     private static final int HEADING_GAP = 7;
     private static final int DEFAULT_WIDTH = 500;
@@ -81,6 +84,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private JCheckBox autoLoginCheckBox;
     private JCheckBox skipLecturePopupCheckBox;
     private JComponent accountErrorRow;
+    private WrapText accountError;
     private JLabel optionsLockedLabel;
     private SegmentedControl pageChoice;
     private FadingPages pages;
@@ -231,9 +235,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         Card account = new Card();
         account.addRow(Card.fieldRow("아이디", userIdField));
         account.addRow(Card.fieldRow("비밀번호", passwordField));
-        JLabel accountError = Theme.muted(ACCOUNT_REJECTED);
-        accountError.setForeground(Theme.BAD);
-        accountError.setMinimumSize(new Dimension(0, accountError.getPreferredSize().height));
+        accountError = new WrapText(ACCOUNT_REJECTED, ACCOUNT_ERROR_WIDTH, Theme.BAD);
         accountErrorRow = Card.noteRow(accountError);
         accountErrorRow.setVisible(false);
         account.addRow(accountErrorRow);
@@ -644,7 +646,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             return;
         }
         if (loginRejected) {
-            showAccountError();
+            showAccountError(result.cause());
         }
     }
 
@@ -782,8 +784,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     }
 
     // 로그인이 거부된 경우: 설정 화면으로 돌아가 입력란을 붉게 표시하고 비밀번호부터 고칠 수 있게 한다
-    private void showAccountError() {
+    // 까닭은 사이트가 알려 준 말로 보여 준다. (비밀번호가 틀린 것이 아니라 계정이 잠긴 것일 수도 있다)
+    private void showAccountError(String cause) {
         loginRejected = true;
+        accountError.setText(cause.isBlank() ? ACCOUNT_REJECTED : cause);
         // 무엇을 고칠지 알려 주는 것이 먼저다. 입력을 고친 뒤에 지난 실패가 다시 나오지 않게 한다
         lastResult = null;
         showAccountErrorRow(true);
@@ -805,7 +809,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         Theme.styleField(userIdField, visible);
         Theme.styleField(passwordField, visible);
         accountErrorRow.setVisible(visible);
-        passwordField.getAccessibleContext().setAccessibleDescription(visible ? ACCOUNT_REJECTED : null);
+        passwordField.getAccessibleContext().setAccessibleDescription(visible ? accountError.getText() : null);
     }
 
     // 하는 일을 윗줄에, 대상이 있으면("재생 준비 중 · 7강") 아랫줄에 적는다
@@ -855,6 +859,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     // ---------------------------------------------------------------- 종료
 
     private void onWindowClosing() {
+        // 이미 종료하기로 했으면 정리가 끝나는 대로 닫힌다
+        if (exitAfterStop) {
+            return;
+        }
         if (!running) {
             exitNow();
             return;

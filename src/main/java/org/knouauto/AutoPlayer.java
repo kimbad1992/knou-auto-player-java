@@ -28,6 +28,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -63,6 +64,7 @@ public class AutoPlayer {
 
     // 종료 훅(다른 스레드)에서도 읽으므로 volatile
     private volatile WebDriver driver;
+    private volatile Optional<ProcessHandle> chrome = Optional.empty();
     private WebDriverWait wait;
     private JavascriptExecutor js;
     private SwingWorker<Void, String> worker;
@@ -243,7 +245,9 @@ public class AutoPlayer {
         InterruptedException stopped = null;
         while (true) {
             try {
-                driver = launch.get();
+                WebDriver launched = launch.get();
+                chrome = BrowserLauncher.chromeProcess(launched);
+                driver = launched;
                 break;
             } catch (InterruptedException e) {
                 stopped = e;
@@ -303,7 +307,7 @@ public class AutoPlayer {
         WebDriver current = driver;
         driver = null;
         if (current != null) {
-            BrowserLauncher.quit(current);
+            BrowserLauncher.quit(current, chrome);
         }
     }
 

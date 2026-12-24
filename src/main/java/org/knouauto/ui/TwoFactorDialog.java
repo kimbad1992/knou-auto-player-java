@@ -73,8 +73,6 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     /** 요청을 넘기고 결과를 기다리는 중 */
     private boolean busy;
     private boolean cancelling;
-    /** 마지막으로 넘긴 요청이 인증번호 확인인지 (실패했을 때 고칠 칸을 가리키려고) */
-    private boolean submitted;
     /** 이메일로 보낸 인증번호가 아직 유효함 */
     private boolean codeSent;
     private boolean sentBefore;
@@ -112,6 +110,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             busy = false;
             codeSent = true;
             sentBefore = true;
+            // 새 번호를 보내면 전에 받은 번호는 쓸 수 없다
+            codeField.setText("");
             startCountdown(secondsLeft);
             refresh();
             codeField.requestFocusInWindow();
@@ -119,14 +119,23 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
     }
 
     @Override
+    public void codeRejected(String message) {
+        showFailure(message, true);
+    }
+
+    @Override
     public void failed(String message) {
+        showFailure(message, false);
+    }
+
+    private void showFailure(String message, boolean wrongCode) {
         SwingUtilities.invokeLater(() -> {
             if (dialog == null || cancelling) {
                 return;
             }
             busy = false;
             refresh();
-            showError(message == null || message.isBlank() ? UNKNOWN_FAILURE : withoutPrefix(message), submitted);
+            showError(message == null || message.isBlank() ? UNKNOWN_FAILURE : withoutPrefix(message), wrongCode);
             if (codeField.isEnabled()) {
                 codeField.requestFocusInWindow();
                 codeField.selectAll();
@@ -275,6 +284,8 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
     private void onMethodChanged() {
         hideError();
+        // 이메일과 앱의 번호는 서로 다르다
+        codeField.setText("");
         refresh();
         codeField.requestFocusInWindow();
     }
@@ -284,7 +295,6 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
             return;
         }
         busy = true;
-        submitted = false;
         codeSent = false;
         stopCountdown();
         hideError();
@@ -300,7 +310,6 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
         }
         Method chosen = method();
         busy = true;
-        submitted = true;
         if (chosen == Method.APP) {
             // 앱 번호로 확인하면 사이트가 이메일로 보낸 번호를 버린다
             codeSent = false;

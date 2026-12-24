@@ -17,6 +17,8 @@ final class ScriptedPrompt implements TwoFactorPrompt {
     String openedEmail;
     int opened;
     int closed;
+    /** 그중 인증번호가 틀려서 실패한 수 */
+    int rejections;
     /** true면 인증번호를 기다리는 동안 중지 버튼이 눌린 것처럼 동작 */
     boolean interruptOnAwait;
 
@@ -47,6 +49,12 @@ final class ScriptedPrompt implements TwoFactorPrompt {
     public void emailSent(String message, int secondsLeft) {
         sentMessages.add(message);
         sentSecondsLeft.add(secondsLeft);
+    }
+
+    @Override
+    public void codeRejected(String message) {
+        failures.add(message);
+        rejections++;
     }
 
     @Override

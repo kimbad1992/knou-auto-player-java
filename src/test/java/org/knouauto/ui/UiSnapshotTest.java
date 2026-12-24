@@ -68,7 +68,7 @@ class UiSnapshotTest {
                 assertNothingClipped(gui, "설정 화면 (입력 뒤)");
 
                 // 로그인이 거부된 뒤
-                invoke(gui, "showAccountError");
+                invoke(gui, "showAccountError", String.class, "");
                 gui.validate();
                 snapshot(gui, "main-login-rejected");
                 assertNothingClipped(gui, "설정 화면 (로그인 거부)");
@@ -195,7 +195,7 @@ class UiSnapshotTest {
         });
 
         onEdt(() -> UiTestSupport.button(prompt, "confirmButton").doClick(0));
-        prompt.failed("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
+        prompt.codeRejected("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
         onEdt(() -> snapshot(dialog[0], "two-factor-failed"));
 
         onEdt(() -> {

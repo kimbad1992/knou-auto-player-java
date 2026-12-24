@@ -52,44 +52,64 @@ public final class BrowserLauncher {
     }
 
     /**
-     * 브라우저를 닫고, Chrome이 정말 닫혔는지 확인한다.
-     * 명령을 처리하던 중에 닫으면 chromedriver만 먼저 끝나 Chrome이 남을 수 있다. 남은 Chrome은 전용 프로필을 붙잡고 있어
-     * 다음 실행에서 임시 브라우저를 쓰게 만든다.
+     * 띄운 Chrome의 프로세스. 닫을 때 확인하려고 띄운 직후에 잡아 둔다.
+     * (나중에 번호로 찾으면 그사이 Chrome이 닫히고 같은 번호를 쓰게 된 다른 프로그램을 가리킬 수 있다)
+     *
+     * @return chromedriver가 알려 주지 않는 버전이면 empty
      */
-    public static void quit(WebDriver driver) {
-        Optional<ProcessHandle> chrome = chromeProcess(driver);
-        try {
-            driver.quit();
-        } catch (Exception e) {
-            System.err.println("브라우저 종료 실패: " + e.getMessage());
-        }
-        chrome.ifPresent(process -> {
-            if (!closes(process)) {
-                process.destroy();
-                if (!closes(process)) {
-                    process.destroyForcibly();
-                }
-            }
-        });
-    }
-
-    // chromedriver가 알려 주는 Chrome의 프로세스. 알려 주지 않는 버전이면 empty
-    private static Optional<ProcessHandle> chromeProcess(WebDriver driver) {
+    public static Optional<ProcessHandle> chromeProcess(WebDriver driver) {
         return driver instanceof HasCapabilities browser
                 && browser.getCapabilities().getCapability("goog:processID") instanceof Number id
                 ? ProcessHandle.of(id.longValue()) : Optional.empty();
     }
 
+    /**
+     * 브라우저를 닫고, Chrome이 정말 닫혔는지 확인한다.
+     * 명령을 처리하던 중에 닫으면 chromedriver만 먼저 끝나 Chrome이 남을 수 있다. 남은 Chrome은 전용 프로필을 붙잡고 있어
+     * 다음 실행에서 임시 브라우저를 쓰게 만든다. 닫는 도중에 중지를 눌러도 끝까지 닫는다.
+     *
+     * @param chrome 띄운 직후 {@link #chromeProcess}로 잡아 둔 프로세스
+     */
+    public static void quit(WebDriver driver, Optional<ProcessHandle> chrome) {
+        Thread closer = new Thread(() -> {
+            try {
+                driver.quit();
+            } catch (Exception e) {
+                System.err.println("브라우저 종료 실패: " + e.getMessage());
+            }
+            chrome.ifPresent(BrowserLauncher::ensureClosed);
+        }, "close-browser");
+        closer.start();
+        boolean interrupted = false;
+        while (true) {
+            try {
+                closer.join();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void ensureClosed(ProcessHandle process) {
+        if (!closes(process)) {
+            process.destroy();
+            if (!closes(process)) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
     private static boolean closes(ProcessHandle process) {
         try {
             process.onExit().get(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS);
-            return true;
-        } catch (TimeoutException | ExecutionException e) {
-            return !process.isAlive();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        } catch (TimeoutException | ExecutionException | InterruptedException e) {
             return !process.isAlive();
         }
+        return true;
     }
 
     static ChromeOptions chromeOptions(boolean headless, boolean muteAudio, Path profileDirectory) {

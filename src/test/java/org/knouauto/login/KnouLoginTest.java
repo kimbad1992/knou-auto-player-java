@@ -126,6 +126,7 @@ class KnouLoginTest {
         assertEquals(campus.studyUrl(), driver.getCurrentUrl());
         assertEquals(1, prompt.failures.size(), prompt.failures.toString());
         assertTrue(prompt.failures.get(0).contains("인증"), prompt.failures.get(0));
+        assertEquals(1, prompt.rejections, "번호가 틀린 것으로 알린다");
         assertTrue(prompt.scriptFinished());
     }
 
@@ -200,6 +201,7 @@ class KnouLoginTest {
         assertEquals(campus.studyUrl(), driver.getCurrentUrl());
         assertEquals(1, prompt.failures.size(), prompt.failures.toString());
         assertTrue(prompt.failures.get(0).contains("인증 방법"), prompt.failures.get(0));
+        assertEquals(0, prompt.rejections, "번호가 틀린 것은 아니다");
     }
 
     @Test
