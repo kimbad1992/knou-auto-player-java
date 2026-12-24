@@ -49,7 +49,7 @@ class RunResultTest {
 
     @Test
     void nothingToWatch() {
-        assertEquals("볼 영상이 없어 종료했습니다", RunResult.finished(new Counts(0, 0, 0, 0), "10초").logLine());
+        assertEquals("시청할 영상이 없어 종료했습니다", RunResult.finished(new Counts(0, 0, 0, 0), "10초").logLine());
     }
 
     @Test
