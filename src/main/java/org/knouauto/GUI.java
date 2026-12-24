@@ -8,10 +8,11 @@ import org.knouauto.model.StudyItem;
 import org.knouauto.model.StudyProgress;
 import org.knouauto.settings.AutoLoginStore;
 import org.knouauto.ui.AppIcon;
+import org.knouauto.ui.BottomBar;
 import org.knouauto.ui.Card;
 import org.knouauto.ui.FadeScrollPane;
 import org.knouauto.ui.FadingPages;
-import org.knouauto.ui.GlassPanel;
+import org.knouauto.ui.FinishAlert;
 import org.knouauto.ui.GlyphIcon;
 import org.knouauto.ui.RunBar;
 import org.knouauto.ui.SegmentedControl;
@@ -42,10 +43,9 @@ import java.util.prefs.Preferences;
 public class GUI extends JFrame implements ColorLogger.StatusListener, StudyListener {
 
     private static final String APP_NAME = "KNOU Auto Player";
-    // 아래 판의 두 줄: 지금 상태와 그에 딸린 안내
+    // 아래 막대의 두 줄: 지금 상태와 그에 딸린 안내
     private static final String DETAIL_NEED_ACCOUNT = "아이디와 비밀번호를 입력해 주세요";
-    private static final String STATUS_REJECTED = "로그인하지 못했습니다";
-    private static final String DETAIL_REJECTED = "아이디와 비밀번호를 확인해 주세요";
+    private static final String ACCOUNT_REJECTED = "아이디나 비밀번호가 맞지 않습니다. 다시 입력해 주세요.";
     private static final String START_TEXT = "수강 시작";
     private static final String STOP_TEXT = "중지";
     private static final String CANCEL_TEXT = "취소";
@@ -68,8 +68,6 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private static final int SECTION_GAP = 16;
     private static final int HEADING_GAP = 7;
     private static final int DEFAULT_WIDTH = 500;
-    // 상태에 따라 줄 수가 달라져도 아래 판의 높이는 그대로 둔다
-    private static final int DOCK_HEIGHT = 76;
     // 이보다 낮게 줄이면 설정 화면이 스크롤된다
     private static final int MINIMUM_HEIGHT = 520;
     private static final int LOG_MINIMUM_HEIGHT = 120;
@@ -82,6 +80,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private JCheckBox overLimitCheckBox;
     private JCheckBox autoLoginCheckBox;
     private JCheckBox skipLecturePopupCheckBox;
+    private JComponent accountErrorRow;
     private JLabel optionsLockedLabel;
     private SegmentedControl pageChoice;
     private FadingPages pages;
@@ -107,9 +106,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private boolean loginRejected = false;
     // 이번 실행에서 로그인에 성공했다
     private boolean loggedIn = false;
-    // 마지막 실행의 결과. 다시 시작할 때까지 아래 판에 남긴다 (실행한 적이 없으면 null)
+    // 마지막 실행의 결과. 다시 시작할 때까지 아래 막대에 남긴다 (실행한 적이 없으면 null)
     private RunResult lastResult;
     private LocalTime finishedAt;
+    private final FinishAlert finishAlert = new FinishAlert(this);
     // 과목을 고르는 동안 작업이 기다리는 답. 고르는 중이 아니면 null
     private CompletableFuture<List<String>> lectureAnswer;
     // 창 닫기에서 "중지하고 종료"를 고른 경우: 정리가 끝나면 종료
@@ -132,7 +132,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         addListeners();
         getRootPane().setDefaultButton(startButton);
 
+        // 로그인 오류가 나타나도 설정 화면이 스크롤되지 않을 높이로 연다
+        accountErrorRow.setVisible(true);
         pack();
+        accountErrorRow.setVisible(false);
         Dimension packed = getSize();
         // 낮게 줄이면 설정 화면에 스크롤 막대가 생기므로 그만큼의 너비를 남겨 둔다
         setMinimumSize(new Dimension(packed.width + UIManager.getInt("ScrollBar.width"),
@@ -162,10 +165,10 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
 
     // ---------------------------------------------------------------- 레이아웃
 
-    // 머리글, 화면, 떠 있는 판을 차례로 놓는다.
-    // 좌우 여백은 각자 갖는다. (떠 있는 판은 그림자가 그려질 자리까지 제 여백으로 갖는다)
+    // 머리글, 화면, 아래 막대를 차례로 놓는다.
+    // 좌우 여백은 각자 갖는다. (아래 막대는 창 너비를 다 쓴다)
     private JPanel buildContent() {
-        JPanel content = new JPanel(new BorderLayout(0, SECTION_GAP - GlassPanel.MARGIN_TOP));
+        JPanel content = new JPanel(new BorderLayout(0, SECTION_GAP));
         content.setBorder(BorderFactory.createEmptyBorder(MARGIN - 8, 0, 0, 0));
         content.add(buildHeader(), BorderLayout.NORTH);
         content.add(buildPages(), BorderLayout.CENTER);
@@ -191,7 +194,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         choice.add(pageChoice);
 
         JPanel header = Theme.clear(new JPanel(new BorderLayout(12, 0)));
-        header.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, GlassPanel.MARGIN_TOP, MARGIN));
+        header.setBorder(BorderFactory.createEmptyBorder(0, MARGIN, 0, MARGIN));
         header.add(title, BorderLayout.CENTER);
         header.add(choice, BorderLayout.EAST);
         return header;
@@ -228,18 +231,20 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         Card account = new Card();
         account.addRow(Card.fieldRow("아이디", userIdField));
         account.addRow(Card.fieldRow("비밀번호", passwordField));
+        JLabel accountError = Theme.muted(ACCOUNT_REJECTED);
+        accountError.setForeground(Theme.BAD);
+        accountError.setMinimumSize(new Dimension(0, accountError.getPreferredSize().height));
+        accountErrorRow = Card.noteRow(accountError);
+        accountErrorRow.setVisible(false);
+        account.addRow(accountErrorRow);
         account.addRow(Card.switchRow("자동 로그인",
-                "로그인에 성공하면 저장하고, 다음부터는 바로 시작합니다.", autoLoginCheckBox));
+                "아이디와 비밀번호를 저장하고, 앱을 켜면 바로 시작합니다.", autoLoginCheckBox));
 
         Card options = new Card();
-        options.addRow(Card.switchRow("브라우저 창 숨기기",
-                "Chrome 창을 띄우지 않고 뒤에서 수강합니다.", headlessCheckBox));
-        options.addRow(Card.switchRow("음소거",
-                "강의 소리를 끕니다.", muteAudioCheckBox));
-        options.addRow(Card.switchRow("한도 도달 시 다음 과목으로",
-                "하루 수강 한도에 도달하면 다음 과목으로 넘어갑니다.", overLimitCheckBox));
-        options.addRow(Card.switchRow("이전 선택으로 바로 시작",
-                "과목을 묻지 않고 지난번에 고른 과목으로 시작합니다.", skipLecturePopupCheckBox));
+        options.addRow(Card.switchRow("Chrome 창 숨기기", null, headlessCheckBox));
+        options.addRow(Card.switchRow("음소거", null, muteAudioCheckBox));
+        options.addRow(Card.switchRow("하루 한도에 도달하면 다음 과목 수강", null, overLimitCheckBox));
+        options.addRow(Card.switchRow("지난번 과목으로 바로 시작", null, skipLecturePopupCheckBox));
 
         JPanel body = Theme.clear(new ScrollBody());
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -326,8 +331,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         return button;
     }
 
-    // 아래에 떠 있는 판: 지금 상태와 그에 딸린 안내, 실행 중에는 진행 막대, 오른쪽에 버튼
-    private JPanel buildDock() {
+    // 창 아래에 붙은 막대: 지금 상태와 그에 딸린 안내, 오른쪽에 남은 시간과 버튼. 진행은 막대의 윗선에 보인다
+    private JComponent buildDock() {
         statusLabel = new JLabel(" ");
         statusLabel.setFont(Theme.semibold(Theme.SIZE_BODY));
         detailLabel = Theme.muted(" ");
@@ -336,7 +341,6 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         statusLabel.setMinimumSize(new Dimension(0, statusLabel.getPreferredSize().height));
         detailLabel.setMinimumSize(new Dimension(0, detailLabel.getPreferredSize().height));
         progressBar = new RunBar();
-        progressBar.setVisible(false);
         sideButton = Theme.textButton(CANCEL_TEXT);
         sideButton.setVisible(false);
         startButton = new JButton(START_TEXT, GlyphIcon.PLAY);
@@ -344,16 +348,6 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         startButton.setMargin(new Insets(10, 20, 10, 20));
         Theme.fadeWhenDisabled(startButton, true);
 
-        GlassPanel dock = new GlassPanel(new BorderLayout(16, 0), new Insets(12, 24, 12, 12)) {
-            @Override
-            public Dimension getPreferredSize() {
-                return new Dimension(super.getPreferredSize().width, DOCK_HEIGHT + MARGIN + MARGIN_TOP);
-            }
-        };
-        // 윗줄은 하는 일, 아랫줄은 그에 딸린 안내와 오른쪽 끝에 남은 시간 (과목 이름이 길어도 시간은 잘리지 않는다)
-        JPanel detailRow = Theme.clear(new JPanel(new BorderLayout(12, 0)));
-        detailRow.add(detailLabel, BorderLayout.CENTER);
-        detailRow.add(timeLabel, BorderLayout.EAST);
         JPanel text = Theme.clear(new JPanel(new GridBagLayout()));
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
@@ -361,33 +355,34 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         c.fill = GridBagConstraints.HORIZONTAL;
         text.add(statusLabel, c);
         c.insets = new Insets(2, 0, 0, 0);
-        text.add(detailRow, c);
-        c.insets = new Insets(8, 0, 0, 0);
-        text.add(progressBar, c);
+        text.add(detailLabel, c);
 
-        // 버튼은 늘어나지 않고 제 크기대로, 세로 가운데에
-        JPanel buttons = Theme.clear(new JPanel(new GridBagLayout()));
-        buttons.add(sideButton);
-        buttons.add(startButton);
-        dock.add(text, BorderLayout.CENTER);
-        dock.add(buttons, BorderLayout.EAST);
-        return dock;
+        // 과목 이름이 길어도 남은 시간과 버튼은 잘리지 않는다. 버튼은 늘어나지 않고 제 크기대로
+        JPanel actions = Theme.clear(new JPanel(new GridBagLayout()));
+        c = new GridBagConstraints();
+        c.insets = new Insets(0, 0, 0, 16);
+        actions.add(timeLabel, c);
+        c.insets = new Insets(0, 0, 0, 4);
+        actions.add(sideButton, c);
+        c.insets = new Insets(0, 0, 0, 0);
+        actions.add(startButton, c);
+        return new BottomBar(progressBar, text, actions);
     }
 
     // 켜 둔 수강 방식 한 줄
     private String optionSummaryText() {
         List<String> on = new java.util.ArrayList<>();
         if (headlessCheckBox.isSelected()) {
-            on.add("브라우저 창 숨김");
+            on.add("Chrome 창 숨김");
         }
         if (muteAudioCheckBox.isSelected()) {
             on.add("음소거");
         }
         if (overLimitCheckBox.isSelected()) {
-            on.add("한도 도달 시 다음 과목으로");
+            on.add("한도 도달 시 다음 과목");
         }
         if (skipLecturePopupCheckBox.isSelected()) {
-            on.add("이전 선택으로 바로 시작");
+            on.add("지난번 과목으로 시작");
         }
         return on.isEmpty() ? "켜 둔 수강 방식 없음" : String.join(" · ", on);
     }
@@ -496,7 +491,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         });
 
         for (JCheckBox option : options()) {
-            // 아래 판에 켜 둔 방식이 보인다
+            // 아래 막대에 켜 둔 방식이 보인다
             option.addItemListener(e -> updateStartButtonState());
             // 자동 로그인을 쓰지 않아도 다음에 켤 때 그대로이도록 바꾸는 즉시 저장
             option.addActionListener(e -> saveOptions());
@@ -536,7 +531,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
                 autoLoginStore.clear();
                 log.info("자동 로그인 정보를 삭제했습니다.");
             } catch (Exception ex) {
-                log.error("자동 로그인 정보 삭제 실패: " + ex.getMessage());
+                log.error("자동 로그인 정보를 지우지 못했습니다: " + ex.getMessage());
             }
         });
 
@@ -632,6 +627,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
 
     // AutoPlayer 작업이 끝나면(정상 종료·중지·오류) 호출
     private void onStopped(RunResult result) {
+        if (!exitAfterStop) {
+            finishAlert.onFinished(result);
+        }
         lastResult = result;
         finishedAt = LocalTime.now();
         loggedIn = false;
@@ -654,7 +652,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         this.running = running;
         showStartButton(!running);
         sideButton.setVisible(false);
-        progressBar.setVisible(running);
+        progressBar.setActive(running);
         // 실행 중에는 시작 시점의 아이디/비밀번호와 수강 방식이 쓰이므로 바꿀 수 없게 잠근다
         userIdField.setEnabled(!running);
         passwordField.setEnabled(!running);
@@ -670,7 +668,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         Theme.fadeWhenDisabled(startButton, start);
     }
 
-    // 아래 판의 두 줄. 빈 줄은 자리를 차지하지 않는다
+    // 아래 막대의 두 줄. 빈 줄은 자리를 차지하지 않는다
     private void showDock(String status, Color statusColor, String detail, Color detailColor) {
         statusLabel.setText(status);
         statusLabel.setForeground(statusColor);
@@ -679,6 +677,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         detailLabel.setForeground(detailColor);
         detailLabel.setVisible(!detail.isEmpty());
         timeLabel.setText("");
+        timeLabel.setVisible(false);
     }
 
     // ---------------------------------------------------------------- 과목 고르기와 볼 영상
@@ -695,7 +694,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         showStartButton(true);
         sideButton.setText(CANCEL_TEXT);
         sideButton.setVisible(true);
-        progressBar.setVisible(false);
+        progressBar.setActive(false);
         // 골라야 다음으로 갈 수 있으므로 다른 화면을 보고 있었어도 여기로 온다
         showPage(PAGE_STUDY);
         studyPage.showChoice(titles, preselected, this::onChoiceChanged);
@@ -724,7 +723,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         showStartButton(false);
         startButton.setEnabled(true);
         sideButton.setVisible(false);
-        progressBar.setVisible(true);
+        progressBar.setActive(true);
         studyPage.showMessage(LOADING);
     }
 
@@ -747,7 +746,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         updateStartButtonState();
     }
 
-    // 아이디/비밀번호가 비어 있으면 시작 불가. 무엇이 필요한지는 아래 판에 적는다. 실행 중에는 중지 버튼으로 항상 활성.
+    // 아이디/비밀번호가 비어 있으면 시작 불가. 무엇이 필요한지는 아래 막대에 적는다. 실행 중에는 중지 버튼으로 항상 활성.
     // 실행한 적이 있으면 그 결과를 다시 시작할 때까지 보여 준다.
     private void updateStartButtonState() {
         if (running) {
@@ -757,9 +756,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         startButton.setEnabled(filled);
         startButton.setText(START_TEXT);
         sideButton.setVisible(false);
-        if (loginRejected) {
-            showDock(STATUS_REJECTED, Theme.BAD, DETAIL_REJECTED, Theme.MUTED);
-        } else if (!filled) {
+        if (!filled) {
             showDock("", Theme.INK, DETAIL_NEED_ACCOUNT, Theme.MUTED);
         } else if (lastResult != null) {
             showLastResult();
@@ -789,8 +786,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         loginRejected = true;
         // 무엇을 고칠지 알려 주는 것이 먼저다. 입력을 고친 뒤에 지난 실패가 다시 나오지 않게 한다
         lastResult = null;
-        userIdField.putClientProperty("JComponent.outline", "error");
-        passwordField.putClientProperty("JComponent.outline", "error");
+        showAccountErrorRow(true);
         updateStartButtonState();
         showPage(PAGE_SETTINGS);
         passwordField.requestFocusInWindow();
@@ -802,8 +798,14 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             return;
         }
         loginRejected = false;
-        userIdField.putClientProperty("JComponent.outline", null);
-        passwordField.putClientProperty("JComponent.outline", null);
+        showAccountErrorRow(false);
+    }
+
+    private void showAccountErrorRow(boolean visible) {
+        Theme.styleField(userIdField, visible);
+        Theme.styleField(passwordField, visible);
+        accountErrorRow.setVisible(visible);
+        passwordField.getAccessibleContext().setAccessibleDescription(visible ? ACCOUNT_REJECTED : null);
     }
 
     // 하는 일을 윗줄에, 대상이 있으면("재생 준비 중 · 7강") 아랫줄에 적는다
@@ -834,6 +836,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         showDock(split < 0 ? title : title.substring(split + 4), Theme.INK,
                 split < 0 ? "" : title.substring(0, split), Theme.MUTED);
         timeLabel.setText(formatClock(secondsLeft) + " 남음");
+        timeLabel.setVisible(true);
         progressBar.setIndeterminate(false);
         progressBar.setValue(value);
         studyPage.setPlayingSecondsLeft(secondsLeft);
@@ -856,10 +859,13 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             exitNow();
             return;
         }
-        Object[] options = {"중지하고 종료", "취소"};
-        int choice = JOptionPane.showOptionDialog(this, "실행 중입니다. 중지하고 종료할까요?", "종료",
-                JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-        if (choice != 0) {
+        // 아직 보는 영상이 없으면 잃을 것이 없으므로 묻지 않는다
+        if (studyPage.progress() != null && !confirmExit()) {
+            return;
+        }
+        // 묻는 동안 수강이 끝났을 수 있다
+        if (!running) {
+            exitNow();
             return;
         }
         exitAfterStop = true;
@@ -868,6 +874,12 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         Timer fallback = new Timer(EXIT_WAIT_MILLIS, e -> exitNow());
         fallback.setRepeats(false);
         fallback.start();
+    }
+
+    private boolean confirmExit() {
+        Object[] options = {"중지하고 종료", "계속 수강"};
+        return JOptionPane.showOptionDialog(this, "수강을 중지하고 종료할까요?", "종료",
+                JOptionPane.YES_NO_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[1]) == 0;
     }
 
     // 창 위치 저장 등 정리 작업이 예외를 던져도 종료는 반드시 진행
@@ -1010,7 +1022,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             Files.writeString(target, log.getText(), StandardCharsets.UTF_8);
             log.info("기록을 저장했습니다: " + target);
         } catch (IOException e) {
-            log.error("기록 저장 실패: " + e.getMessage());
+            log.error("기록을 저장하지 못했습니다: " + e.getMessage());
         }
     }
 
@@ -1078,7 +1090,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             autoLoginStore.clear();
             log.warn("저장된 로그인 정보가 맞지 않아 자동 로그인을 해제했습니다.");
         } catch (Exception e) {
-            log.error("자동 로그인 정보 삭제 실패: " + e.getMessage());
+            log.error("자동 로그인 정보를 지우지 못했습니다: " + e.getMessage());
         }
     }
 
@@ -1098,7 +1110,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             autoLoginStore.save(userId, password);
             log.info("자동 로그인 정보를 저장했습니다.");
         } catch (Exception e) {
-            log.error("자동 로그인 정보 저장 실패: " + e.getMessage());
+            log.error("자동 로그인 정보를 저장하지 못했습니다: " + e.getMessage());
         }
     }
 

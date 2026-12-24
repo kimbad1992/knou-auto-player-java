@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 한 번의 실행이 어떻게 끝났는지. 기록의 마지막 줄과 아래 판이 같은 말을 쓴다.
+ * 한 번의 실행이 어떻게 끝났는지. 기록의 마지막 줄과 아래 막대이 같은 말을 쓴다.
  *
  * @param headline 결과 한 문장
  * @param detail   본 개수와 걸린 시간. 본 것이 없으면 빈 문자열

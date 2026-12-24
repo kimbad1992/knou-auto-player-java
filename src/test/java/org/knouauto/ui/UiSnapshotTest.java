@@ -13,7 +13,6 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPasswordField;
-import javax.swing.JTextField;
 import javax.swing.RootPaneContainer;
 import java.awt.Component;
 import java.awt.Container;
@@ -54,8 +53,7 @@ class UiSnapshotTest {
             onEdt(() -> {
                 GUI gui = new GUI();
                 window[0] = gui;
-                Dimension preferred = gui.getPreferredSize();
-                gui.setSize(Math.max(preferred.width, 500), preferred.height);
+                // 저장된 크기가 없으므로 처음 열리는 크기 그대로
                 gui.validate();
                 snapshot(gui, "main-idle");
                 assertNothingClipped(gui, "설정 화면");
@@ -196,6 +194,7 @@ class UiSnapshotTest {
             assertNothingClipped(dialog[0], "추가 인증 창 (보낸 뒤)");
         });
 
+        onEdt(() -> UiTestSupport.button(prompt, "confirmButton").doClick(0));
         prompt.failed("인증 실패: 인증번호가 일치하지 않습니다. 다시 확인해 주세요.");
         onEdt(() -> snapshot(dialog[0], "two-factor-failed"));
 

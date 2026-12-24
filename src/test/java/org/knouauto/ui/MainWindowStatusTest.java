@@ -13,6 +13,7 @@ import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebElement;
 
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import java.awt.Color;
@@ -122,11 +123,14 @@ class MainWindowStatusTest {
         AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
         invoke(autoPlayer, "endByProblem", String.class, "로그인하지 못해 종료했습니다");
         finishRun(0, 0);
-        assertEquals("아이디와 비밀번호를 확인해 주세요", label("detailLabel"));
+        JComponent errorRow = (JComponent) field(gui, "accountErrorRow");
+        assertTrue(errorRow.isVisible(), "입력칸 바로 밑에서 알린다");
+        assertEquals("tester01", label("statusLabel"), "지난 실패 대신 다시 시작할 수 있는 상태");
 
         // 고치기 시작하면 지난 실패가 다시 나오지 않는다
         onEdt(() -> text(gui, "passwordField").setText("mock-pass-2!"));
         assertEquals("tester01", label("statusLabel"));
+        assertFalse(errorRow.isVisible());
     }
 
     // ---------------------------------------------------------------- 3. 진행 막대

@@ -25,7 +25,7 @@ import java.util.Map;
  * <p>
  * 밝은 회색 단색 바탕 위에 바탕이 살짝 비치는 흰 카드를 놓는다. 조작부에는 색을 쓰지 않는다:
  * 누를 버튼·켜진 스위치·입력 중인 칸은 검정, 나머지는 밑이 비치는 회색이다.
- * 떠 있는 판({@link GlassPanel})만 밝은 가장자리와 그림자를 갖는다.
+ * 그림자는 고르는 조작부의 손잡이에만 둔다. 아래 막대({@link BottomBar})도 카드와 같은 면이다.
  * 색은 지금 재생 중인 것(진행 막대, 목록의 재생 표시)에만 쓰고, 앵무새에서 가져왔다.
  */
 public final class Theme {
@@ -35,8 +35,6 @@ public final class Theme {
     public static final Color SURFACE = Color.WHITE;
     /** 카드: 바탕의 빛이 살짝 비치는 흰 면 */
     public static final Color CARD = new Color(255, 255, 255, 178);
-    /** 떠 있는 판: 카드보다 조금 더 비친다 */
-    public static final Color GLASS = new Color(255, 255, 255, 150);
     /** 줄 사이의 가는 선 */
     public static final Color LINE = new Color(60, 60, 67, 28);
     /** 조작부의 바탕: 입력란, 보조 버튼, 꺼진 스위치 (밑이 비치는 회색 12% / 20% / 30%) */
@@ -76,7 +74,6 @@ public final class Theme {
     // 모서리 (지름이 아니라 반지름)
     public static final int RADIUS_FIELD = 9;
     public static final int RADIUS_CARD = 14;
-    public static final int RADIUS_GLASS = 28;
 
     private static Font regular;
     private static Font semibold;
@@ -167,14 +164,11 @@ public final class Theme {
             UIManager.put(field + ".focusedBackground", SURFACE);
             UIManager.put(field + ".disabledBackground", FILL);
             UIManager.put(field + ".inactiveForeground", MUTED);
-            UIManager.put(field + ".placeholderForeground", FAINT);
+            UIManager.put(field + ".placeholderForeground", MUTED);
         }
-        // 다시 확인할 칸: 붉은 테두리
-        UIManager.put("Component.error.borderColor", new Color(0xD1, 0x24, 0x2F, 0x73));
-        UIManager.put("Component.error.focusedBorderColor", BAD);
         // 비밀번호: 눈 모양 버튼으로 입력한 글자를 잠깐 확인할 수 있다
         UIManager.put("PasswordField.showRevealButton", true);
-        UIManager.put("PasswordField.revealIconColor", FAINT);
+        UIManager.put("PasswordField.revealIconColor", MUTED);
 
         // 체크박스: 둥글고, 체크하면 검정
         UIManager.put("CheckBox.arc", 999);
@@ -280,9 +274,15 @@ public final class Theme {
 
     /** 입력 중인 칸에 검정 테두리와 옅은 테두리 번짐을 준다. */
     public static void styleField(JComponent field) {
+        styleField(field, false);
+    }
+
+    /** @param wrong 다시 입력해야 하는 칸이면 붉은 테두리 */
+    public static void styleField(JComponent field, boolean wrong) {
         field.putClientProperty("FlatLaf.style",
-                "borderColor: #0000; disabledBorderColor: #0000"
-                        + "; focusedBorderColor: " + hex(INK) + "; focusColor: #1d1d1f24"
+                "borderColor: " + (wrong ? hex(BAD) : "#0000") + "; disabledBorderColor: #0000"
+                        + "; focusedBorderColor: " + hex(wrong ? BAD : INK)
+                        + "; focusColor: " + (wrong ? hex(BAD) + "24" : "#1d1d1f24")
                         + "; focusWidth: 2; innerFocusWidth: 0");
     }
 

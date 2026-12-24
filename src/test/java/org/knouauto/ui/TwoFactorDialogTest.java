@@ -12,6 +12,7 @@ import org.knouauto.login.TwoFactorPrompt.Submit;
 
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import java.awt.event.WindowEvent;
 import java.util.Queue;
@@ -50,27 +51,30 @@ class TwoFactorDialogTest {
     }
 
     @Test
-    void emailCodeCanBeConfirmedOnlyAfterSending() throws Exception {
+    void codeFieldAppearsAfterSending() throws Exception {
         onEdt(() -> {
-            assertFalse(button(prompt, "confirmButton").isEnabled(), "번호를 넣기 전");
-            text(prompt, "codeField").setText("135790");
-            assertFalse(button(prompt, "confirmButton").isEnabled(), "이메일을 보내기 전");
-            assertEquals("인증번호 받기", button(prompt, "sendButton").getText());
+            assertFalse(row("codeRow").isVisible(), "번호를 받기 전에는 할 일 하나만 보인다");
+            assertFalse(button(prompt, "sendButton").isVisible());
+            assertEquals("인증번호 받기", button(prompt, "confirmButton").getText());
 
-            button(prompt, "sendButton").doClick(0);
-            assertFalse(button(prompt, "sendButton").isEnabled(), "보내는 중에는 다시 누를 수 없다");
+            button(prompt, "confirmButton").doClick(0);
+            assertEquals("보내는 중", button(prompt, "confirmButton").getText());
+            assertFalse(button(prompt, "confirmButton").isEnabled(), "보내는 중에는 다시 누를 수 없다");
         });
         assertEquals(new SendEmail(), prompt.awaitAction());
 
         prompt.emailSent("등록된 이메일로 인증번호가 발송되었습니다.", 175);
         onEdt(() -> {
-            assertTrue(button(prompt, "confirmButton").isEnabled());
-            assertEquals("다시 받기", button(prompt, "sendButton").getText());
-            assertTrue(status().contains("보냈습니다"), status());
+            assertTrue(row("codeRow").isVisible());
+            assertTrue(button(prompt, "sendButton").isVisible(), "다시 받을 수 있다");
+            assertEquals("인증하기", button(prompt, "confirmButton").getText());
+            assertFalse(button(prompt, "confirmButton").isEnabled(), "번호를 넣기 전");
             assertTrue(timer().isVisible(), "남은 시간이 인증번호 칸에 보인다");
             assertTrue(timer().getText().startsWith("2:5"), timer().getText());
 
+            text(prompt, "codeField").setText("135790");
             button(prompt, "confirmButton").doClick(0);
+            assertEquals("확인하는 중", button(prompt, "confirmButton").getText());
             assertFalse(button(prompt, "confirmButton").isEnabled(), "확인하는 중");
             assertFalse(text(prompt, "codeField").isEnabled(), "확인하는 중");
         });
@@ -79,10 +83,19 @@ class TwoFactorDialogTest {
     }
 
     @Test
+    void codeCanBeSentAgain() throws Exception {
+        sendCode(175);
+        onEdt(() -> button(prompt, "sendButton").doClick(0));
+        assertEquals(new SendEmail(), prompt.awaitAction());
+        onEdt(() -> assertTrue(row("codeRow").isVisible(), "다시 보내는 동안 칸이 사라졌다 나타나지 않는다"));
+    }
+
+    @Test
     void appCodeNeedsNoSending() throws Exception {
         onEdt(() -> {
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
-            assertTrue(status().contains("통합인증 앱"), status());
+            assertFalse(row("emailRow").isVisible());
+            assertTrue(row("codeRow").isVisible());
             text(prompt, "codeField").setText("  246 802\n");
             assertTrue(button(prompt, "confirmButton").isEnabled());
             button(prompt, "confirmButton").doClick(0);
@@ -92,25 +105,19 @@ class TwoFactorDialogTest {
 
     @Test
     void enterPressesTheNextStep() throws Exception {
+        onEdt(() -> assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton()));
+        sendCode(175);
         onEdt(() -> {
-            assertEquals(button(prompt, "sendButton"), dialog.getRootPane().getDefaultButton(), "번호를 받기 전");
-            button(prompt, "sendButton").doClick(0);
-        });
-        prompt.awaitAction();
-        prompt.emailSent("발송되었습니다.", 175);
-        onEdt(() -> {
-            assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton(), "번호를 받은 뒤");
+            assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton());
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
-            assertEquals(button(prompt, "confirmButton"), dialog.getRootPane().getDefaultButton(), "앱 인증");
+            assertEquals("인증하기", button(prompt, "confirmButton").getText());
             assertFalse(timer().isVisible(), "앱 인증에는 남은 시간이 없다");
         });
     }
 
     @Test
     void failureShowsReasonAndAllowsRetry() throws Exception {
-        onEdt(() -> button(prompt, "sendButton").doClick(0));
-        prompt.awaitAction();
-        prompt.emailSent("발송되었습니다.", 175);
+        sendCode(175);
         onEdt(() -> {
             text(prompt, "codeField").setText("000000");
             button(prompt, "confirmButton").doClick(0);
@@ -119,34 +126,36 @@ class TwoFactorDialogTest {
 
         prompt.failed("인증 실패: 인증번호가 일치하지 않습니다.");
         onEdt(() -> {
-            assertEquals("인증 실패: 인증번호가 일치하지 않습니다.", status());
+            assertTrue(row("errorRow").getHeight() > 0, "창이 늘어나 까닭이 실제로 보인다");
+            assertEquals("인증번호가 일치하지 않습니다.", error(), "까닭만 보인다");
             assertTrue(text(prompt, "codeField").isEnabled());
             assertTrue(button(prompt, "confirmButton").isEnabled(), "보낸 번호가 살아 있으므로 다시 확인할 수 있다");
 
             text(prompt, "codeField").setText("135790");
             button(prompt, "confirmButton").doClick(0);
+            assertFalse(row("errorRow").isVisible(), "다시 확인하는 동안 지난 실패는 사라진다");
         });
         assertEquals(new Submit(Method.EMAIL, "135790"), prompt.awaitAction());
     }
 
     @Test
     void failedSendingLetsUserSendAgain() throws Exception {
-        onEdt(() -> button(prompt, "sendButton").doClick(0));
+        onEdt(() -> button(prompt, "confirmButton").doClick(0));
         prompt.awaitAction();
 
         prompt.failed("인증번호 전송 실패: 메일을 보낼 수 없습니다.");
         onEdt(() -> {
-            assertTrue(button(prompt, "sendButton").isEnabled());
-            text(prompt, "codeField").setText("135790");
-            assertFalse(button(prompt, "confirmButton").isEnabled(), "보낸 번호가 없다");
+            assertTrue(row("errorRow").getHeight() > 0, "창이 늘어나 까닭이 실제로 보인다");
+            assertEquals("메일을 보낼 수 없습니다.", error());
+            assertFalse(row("codeRow").isVisible(), "보낸 번호가 없다");
+            assertEquals("인증번호 받기", button(prompt, "confirmButton").getText());
+            assertTrue(button(prompt, "confirmButton").isEnabled());
         });
     }
 
     @Test
     void usingAppCodeDropsEmailCode() throws Exception {
-        onEdt(() -> button(prompt, "sendButton").doClick(0));
-        prompt.awaitAction();
-        prompt.emailSent("발송되었습니다.", 175);
+        sendCode(175);
         onEdt(() -> {
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(1);
             text(prompt, "codeField").setText("111111");
@@ -158,16 +167,14 @@ class TwoFactorDialogTest {
         prompt.failed("인증 실패: 인증번호가 일치하지 않습니다.");
         onEdt(() -> {
             ((SegmentedControl) field(prompt, "methodChoice")).setSelectedIndex(0);
-            assertFalse(button(prompt, "confirmButton").isEnabled());
-            assertTrue(button(prompt, "sendButton").isEnabled());
+            assertEquals("인증번호 다시 받기", button(prompt, "confirmButton").getText());
+            assertTrue(button(prompt, "confirmButton").isEnabled());
         });
     }
 
     @Test
     void expiredCodeMustBeSentAgain() throws Exception {
-        onEdt(() -> button(prompt, "sendButton").doClick(0));
-        prompt.awaitAction();
-        prompt.emailSent("발송되었습니다.", 1);
+        sendCode(1);
         onEdt(() -> {
             text(prompt, "codeField").setText("135790");
             assertTrue(button(prompt, "confirmButton").isEnabled());
@@ -175,21 +182,18 @@ class TwoFactorDialogTest {
 
         Thread.sleep(2200);
         onEdt(() -> {
-            assertFalse(button(prompt, "confirmButton").isEnabled(), "시간이 지난 번호로는 확인할 수 없다");
-            assertTrue(status().contains("지났습니다"), status());
+            assertEquals("인증번호 다시 받기", button(prompt, "confirmButton").getText(), "시간이 지난 번호로는 인증할 수 없다");
+            assertFalse(text(prompt, "codeField").isEnabled());
+            assertTrue(error().contains("지났습니다"), error());
             assertFalse(timer().isVisible());
-            assertEquals(button(prompt, "sendButton"), dialog.getRootPane().getDefaultButton(), "다시 받아야 한다");
         });
     }
 
     @Test
     void unknownRemainingTimeShowsNoCountdown() throws Exception {
-        onEdt(() -> button(prompt, "sendButton").doClick(0));
-        prompt.awaitAction();
-        prompt.emailSent("발송되었습니다.", 0);
+        sendCode(0);
         onEdt(() -> {
             assertFalse(timer().isVisible(), "모르는 시간은 보이지 않는다");
-            assertTrue(status().contains("보냈습니다"), status());
             text(prompt, "codeField").setText("135790");
             assertTrue(button(prompt, "confirmButton").isEnabled());
         });
@@ -226,8 +230,21 @@ class TwoFactorDialogTest {
         });
     }
 
-    private String status() throws Exception {
-        return ((JTextArea) field(prompt, "statusText")).getText();
+    // 이메일로 번호를 받은 상태로 만든다
+    private void sendCode(int secondsLeft) throws Exception {
+        onEdt(() -> button(prompt, "confirmButton").doClick(0));
+        assertEquals(new SendEmail(), prompt.awaitAction());
+        prompt.emailSent("발송되었습니다.", secondsLeft);
+        onEdt(() -> {
+        });
+    }
+
+    private JPanel row(String name) throws Exception {
+        return (JPanel) field(prompt, name);
+    }
+
+    private String error() throws Exception {
+        return ((JTextArea) field(prompt, "errorText")).getText();
     }
 
     private JLabel timer() throws Exception {

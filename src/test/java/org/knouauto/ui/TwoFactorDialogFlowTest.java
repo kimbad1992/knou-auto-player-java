@@ -114,7 +114,7 @@ class TwoFactorDialogFlowTest {
             });
 
             prompt.expect("open");
-            onEdt(() -> button(prompt.dialog, "sendButton").doClick(0));
+            onEdt(() -> button(prompt.dialog, "confirmButton").doClick(0));
             prompt.expect("sent");
 
             // 틀린 번호: 사이트의 실패 사유가 창에 나오고 다시 입력할 수 있다
