@@ -42,8 +42,8 @@ public final class ParrotPerch extends JPanel {
         PEEK(34, false),
         /** 올라와 부리로 카드를 문다 */
         HOLD(73, true),
-        /** 고개를 든다 */
-        UP(84, false);
+        /** 고개를 든다. 부리 끝까지 카드 위로 나온다 */
+        UP(86, true);
 
         /** 카드 위로 올라온 높이 */
         final int rise;
@@ -216,13 +216,14 @@ public final class ParrotPerch extends JPanel {
             super.paintChildren(graphics);
 
             if (beakInFront) {
-                Graphics2D front = (Graphics2D) g.create();
-                front.clipRect(0, edge, getWidth(), getHeight() - edge);
+                Graphics2D onCard = (Graphics2D) g.create();
+                onCard.clipRect(0, edge, getWidth(), getHeight() - edge);
                 int margin = UIScale.scale(SHADOW_MARGIN);
-                front.drawImage(beakShadow, bird.x - margin + UIScale.scale(1), bird.y - margin + UIScale.scale(2),
+                onCard.drawImage(beakShadow, bird.x - margin + UIScale.scale(1), bird.y - margin + UIScale.scale(2),
                         bird.width + margin * 2, bird.height + margin * 2, null);
-                front.drawImage(beak, bird.x, bird.y, bird.width, bird.height, null);
-                front.dispose();
+                onCard.dispose();
+                // 부리는 카드 위쪽까지 통째로 다시 그린다. 앞에 있는 부리에는 머리의 그늘이 지지 않고, 카드 윗변에서 끊겨 보이지 않는다
+                g.drawImage(beak, bird.x, bird.y, bird.width, bird.height, null);
             }
         } finally {
             g.dispose();

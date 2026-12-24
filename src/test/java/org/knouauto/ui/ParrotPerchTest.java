@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.knouauto.ui.ParrotPerch.Pose;
 
+import javax.imageio.ImageIO;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
 import java.awt.Color;
@@ -71,6 +72,36 @@ class ParrotPerchTest {
         });
     }
 
+    // 앞에 있는 부리에는 머리의 그늘이 지지 않는다. (지면 카드 윗변에서 밝기가 갈려 부리에 가로줄이 생긴다)
+    @Test
+    void beakInFrontIsNotShaded() throws Exception {
+        BufferedImage original = ImageIO.read(ParrotPerch.class.getResource("/parrot-beak.png"));
+        onEdt(() -> {
+            perch.perch(card, Pose.HOLD, () -> 0);
+            Rectangle bird = perch.parrotBounds();
+            BufferedImage image = paint();
+            // 카드 바로 위에서 부리의 붉은 부분
+            int x = bird.x + Math.round(bird.width * 0.21f);
+            int y = CARD_TOP - 2;
+            double scale = original.getHeight() / (double) bird.height;
+            int shown = brightness(image, x, y, 1);
+            int expected = brightness(original, (int) ((x - bird.x) * scale), (int) ((y - bird.y) * scale), (int) scale);
+            assertTrue(Math.abs(shown - expected) <= 8, "화면 " + shown + ", 원본 " + expected);
+        });
+    }
+
+    // 한 변이 size인 네모의 평균 밝기
+    private static int brightness(BufferedImage image, int left, int top, int size) {
+        int sum = 0;
+        for (int y = top; y < top + size; y++) {
+            for (int x = left; x < left + size; x++) {
+                Color color = new Color(image.getRGB(x, y));
+                sum += color.getRed() + color.getGreen() + color.getBlue();
+            }
+        }
+        return sum / (3 * size * size);
+    }
+
     @Test
     void otherPosesStayBehindCard() throws Exception {
         onEdt(() -> {
@@ -118,12 +149,17 @@ class ParrotPerchTest {
         });
     }
 
-    // 카드가 하얗지 않게 된 가장 아래 줄 (카드 윗변부터)
-    private int coveredBelowCardTop() {
+    private BufferedImage paint() {
         BufferedImage image = new BufferedImage(500, 400, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         perch.paint(g);
         g.dispose();
+        return image;
+    }
+
+    // 카드가 하얗지 않게 된 가장 아래 줄 (카드 윗변부터)
+    private int coveredBelowCardTop() {
+        BufferedImage image = paint();
         int lowest = 0;
         for (int y = CARD_TOP; y < CARD_TOP + 60; y++) {
             for (int x = 40; x < 460; x++) {
