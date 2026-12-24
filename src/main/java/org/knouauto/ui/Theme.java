@@ -63,6 +63,8 @@ public final class Theme {
 
     /** 지금 재생 중인 것: 앵무새 부리(빨강)와 눈 테두리(호박색)의 사이. 오류의 빨강과 헷갈리지 않게 부리색을 그대로 쓰지 않는다 */
     public static final Color RUN = new Color(0xE8622C);
+    /** 진행 막대의 앞쪽 끝: 앵무새 눈 테두리의 호박색. 흰 바탕에서 옅으므로 글자나 아이콘에는 쓰지 않는다 */
+    public static final Color RUN_TIP = new Color(0xF2B04E);
 
     // 글자 크기는 넷만 쓴다. 더 나눌 때는 굵기와 색으로. 가장 궁금한 숫자 하나만 예외로 크게 쓴다
     /** 남은 시간의 숫자. 한 화면에 한 번만 */
