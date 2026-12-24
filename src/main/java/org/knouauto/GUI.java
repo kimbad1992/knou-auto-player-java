@@ -53,7 +53,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private static final String STOP_TEXT = "중지";
     private static final String CANCEL_TEXT = "취소";
     private static final String CHOOSE_AGAIN_TEXT = "과목 고르기";
-    private static final String LOADING = "볼 영상을 불러오는 중입니다.";
+    private static final String LOADING = "강의 목록을 불러오는 중입니다.";
     private static final String OPTIONS_LOCKED = "수강을 중지하면 바꿀 수 있습니다";
 
     // 화면 두 가지: 수강과 설정(계정·수강 방식). 기록은 수강 화면에서 들어간다
@@ -716,7 +716,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         timeLabel.setVisible(false);
     }
 
-    // ---------------------------------------------------------------- 과목 고르기와 볼 영상
+    // ---------------------------------------------------------------- 과목 고르기와 강의 목록
 
     @Override
     public void onChooseLectures(List<String> titles, List<String> preselected,

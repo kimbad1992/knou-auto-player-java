@@ -80,6 +80,7 @@ class UiSnapshotTest {
                 invoke(gui, "showPage", String.class, "study");
                 gui.validate();
                 snapshot(gui, "main-empty");
+                assertEquals("강의 목록", UiTestSupport.studyText(gui, "headline"));
                 assertNothingClipped(gui, "수강 화면");
 
                 // 과목 고르기
@@ -102,6 +103,7 @@ class UiSnapshotTest {
                 assertEquals(bounds, toggle.getBounds(), "전체 선택과 전체 해제의 위치와 크기는 같다");
                 snapshot(gui, "main-choose-all");
                 invoke(gui, "endChoice");
+                assertEquals("강의 목록", UiTestSupport.studyText(gui, "headline"));
 
                 // 수강 중
                 ColorLogger log = (ColorLogger) field(gui, "log");

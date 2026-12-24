@@ -37,11 +37,11 @@ import java.util.List;
 
 /**
  * 수강 화면. 큰 제목 하나와 목록 카드로 되어 있고, 지금 할 일에 따라 내용이 바뀐다:
- * 안내 → 과목 고르기 → 볼 영상 목록 → 끝난 결과. EDT에서 쓴다.
+ * 안내 → 과목 고르기 → 강의 목록 → 끝난 결과. EDT에서 쓴다.
  */
 public final class StudyPage extends JPanel {
 
-    private static final String TITLE_ITEMS = "볼 영상";
+    private static final String TITLE_ITEMS = "강의 목록";
     private static final String TITLE_CHOICE = "수강할 과목";
     private static final String OPEN_LOG = "자세한 기록 ›";
     private static final String SEE_LOG = "자세한 기록에서 까닭을 확인해 주세요.";
@@ -68,7 +68,7 @@ public final class StudyPage extends JPanel {
     private final List<JCheckBox> choices = new ArrayList<>();
     private Runnable choiceChanged;
 
-    // 볼 영상 목록. 아직 없으면 null
+    // 강의 목록. 아직 없으면 null
     private StudyProgress progress;
     private double playbackRate = 1;
     private final List<ItemRow> rows = new ArrayList<>();
@@ -107,7 +107,7 @@ public final class StudyPage extends JPanel {
         add(header, BorderLayout.NORTH);
         card = Card.wrapping(cardHolder);
         add(card, BorderLayout.CENTER);
-        showMessage("수강을 시작하면 볼 영상이 여기에 나옵니다.");
+        showMessage("수강을 시작하면 여기에 강의 목록이 표시됩니다.");
     }
 
     // ---------------------------------------------------------------- 안내
@@ -234,7 +234,7 @@ public final class StudyPage extends JPanel {
         return choices.size();
     }
 
-    // ---------------------------------------------------------------- 볼 영상 목록
+    // ---------------------------------------------------------------- 강의 목록
 
     public void showItems(List<StudyItem> items) {
         clearContent();
