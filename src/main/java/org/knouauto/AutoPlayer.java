@@ -8,7 +8,9 @@ import org.knouauto.login.KnouLogin;
 import org.knouauto.login.LoginFailedException;
 import org.knouauto.model.Exam;
 import org.knouauto.model.Lecture;
+import org.knouauto.model.PlaybackSpeed;
 import org.knouauto.model.RunResult;
+import org.knouauto.model.SpeedTrial;
 import org.knouauto.model.StudyItem;
 import org.knouauto.model.Video;
 import org.knouauto.settings.BrowserProfile;
@@ -24,17 +26,20 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -58,6 +63,14 @@ public class AutoPlayer {
     // 목록의 분은 내림이라 기준에 살짝 못 미칠 수 있어, 목록 기준으로 남은 시간을 볼 때는 이만큼 더 듣는다
     public static final long PROGRESS_MARGIN_SEC = 60L;
 
+    // 배속을 플레이어가 이만큼 받아 주지 않으면 포기한다 (0.5초마다 한 번)
+    private static final int SPEED_SET_TRIES = 10;
+    // 배속으로 본 시간이 목록에 늦게 반영될 수 있어 몇 번 다시 읽는다
+    private static final int SPEED_CHECK_TRIES = 3;
+    private static final long SPEED_CHECK_WAIT_SEC = 5L;
+
+    // 테스트에서만 빨리 가는 시계로 바꾼다
+    private LongSupplier clock = System::currentTimeMillis;
     // 테스트에서만 모의 사이트 주소로 바꾼다
     private String loginUrl = LOGIN_URL;
     private String studyUrl = STUDY_URL;
@@ -83,6 +96,16 @@ public class AutoPlayer {
     private List<String> savedLectures = List.of();
     // 과목 id -> 마지막으로 펼치기를 누른 시각. 펼치는 중에 다시 누르면 접히므로 기록해 둔다
     private final Map<String, Long> expandClickedAt = new HashMap<>();
+
+    // 배속 (테스트 기능). 첫 영상에서 사이트가 인정하는지 확인하고, 인정하지 않으면 남은 영상은 1배로 본다
+    private PlaybackSpeed speed = PlaybackSpeed.NORMAL;
+    private boolean speedConfirmed = false;
+    private boolean speedOff = false;
+    private final Set<Video> normalSpeedOnly = new HashSet<>();
+    // 지금 영상에 쓸 속도와, 실제로 재생한 시간·그동안 지나간 영상의 길이
+    private double playbackRate = 1;
+    private double realMillis;
+    private double contentMillis;
 
     // 이번 실행에서 볼 영상 -> 화면에 보낸 목록에서의 자리
     private final Map<Video, Integer> itemIndex = new IdentityHashMap<>();
@@ -133,9 +156,10 @@ public class AutoPlayer {
     /**
      * @param skipLecturePopup 저장된 과목 선택이 있으면 묻지 않고 바로 시작
      * @param savedLectures    이전에 선택한 과목 제목 목록 (처음부터 골라 둘 과목)
+     * @param speed            재생 속도
      */
     public void start(String userId, String userPassword, boolean enableHeadless, boolean muteAudio, boolean overLimit,
-                      boolean skipLecturePopup, List<String> savedLectures) {
+                      boolean skipLecturePopup, List<String> savedLectures, PlaybackSpeed speed) {
         worker = new SwingWorker<>() {
             @Override
             protected Void doInBackground() {
@@ -149,6 +173,10 @@ public class AutoPlayer {
                     stoppedByProblem = false;
                     stopCause = "";
                     itemIndex.clear();
+                    AutoPlayer.this.speed = speed;
+                    speedConfirmed = false;
+                    speedOff = speed == PlaybackSpeed.NORMAL;
+                    normalSpeedOnly.clear();
                     reachedEnd = false;
                     expandClickedAt.clear();
                     runStartedAt = System.currentTimeMillis();
@@ -396,13 +424,7 @@ public class AutoPlayer {
                     video.setWaiting(isWaiting);
 
                     // 시청한 비디오인지 확인
-                    boolean isWatched = false;
-                    try {
-                        WebElement watchedElement = videoElement.findElement(By.cssSelector(LectureSelector.VIDEO_WATCHED.get()));
-                        isWatched = watchedElement != null && watchedElement.getAttribute("class").contains("on");
-                    } catch (NoSuchElementException e) {
-                        // 시청 상태가 아닐 경우 예외를 무시
-                    }
+                    boolean isWatched = isWatched(videoElement);
                     video.setWatched(isWatched);
 
                     // 연습문제 확인
@@ -451,6 +473,16 @@ public class AutoPlayer {
         return lectureList;
     }
 
+    // 강의 목록에서 수강완료로 나오는 영상인지
+    private static boolean isWatched(WebElement videoElement) {
+        try {
+            WebElement mark = videoElement.findElement(By.cssSelector(LectureSelector.VIDEO_WATCHED.get()));
+            return Objects.toString(mark.getAttribute("class"), "").contains("on");
+        } catch (NoSuchElementException e) {
+            return false;
+        }
+    }
+
     // 바로 시작 옵션이 켜져 있고 저장된 선택이 현재 과목 목록과 하나라도 맞으면 묻지 않고 진행
     private List<String> resolveLectureSelection(List<WebElement> lectures) throws Exception {
         List<String> lectureTitles = new ArrayList<>();
@@ -494,12 +526,14 @@ public class AutoPlayer {
 
     private void loadAndPlayLectures() {
         List<Lecture> lectures = loadLectures();
+        notifyPlaybackRate();
         showItems(lectures);
 
         lectureLoop:
         for (Lecture lecture : lectures) {
             videoLoop:
-            for (Video video : lecture.getVideos()) {
+            for (int v = 0; v < lecture.getVideos().size(); v++) {
+                Video video = lecture.getVideos().get(v);
                 if (worker.isCancelled()) {
                     return; // 작업이 취소되었으면 즉시 종료
                 }
@@ -532,7 +566,10 @@ public class AutoPlayer {
 
                     log.status("재생 준비 중 · " + label);
                     log.info("▶ " + label);
-                    mark(video, StudyItem.State.PLAYING, null);
+                    mark(video, StudyItem.State.PLAYING, normalSpeedOnly.contains(video) ? "1배로 이어서 봅니다." : null);
+                    playbackRate = speedOff || normalSpeedOnly.contains(video) ? 1 : speed.rate();
+                    realMillis = 0;
+                    contentMillis = 0;
 
                     // 메인 창으로 포커스 전환
                     switchToMainWindow();
@@ -599,21 +636,132 @@ public class AutoPlayer {
                         continue;
                     }
                     boolean ended = endVideo();
+                    boolean speedUnknown = false;
+                    // 플레이어가 배속을 받지 않았으면 두 시간이 같으므로 확인할 것이 없다
+                    if (!speedConfirmed && contentMillis - realMillis > 1000) {
+                        SpeedTrial trial = measureSpeed(lecture, video);
+                        if (needsNormalSpeed(trial)) {
+                            // 같은 영상을 이어서 1배로 본다. 인정된 시간은 남아 있으므로 모자란 만큼만 보면 된다
+                            video.setProgress(trial.after(), video.getLengthMinutes());
+                            // 연습 문제는 이미 한 번 풀었다
+                            video.setExercise(true);
+                            normalSpeedOnly.add(video);
+                            v--;
+                            continue;
+                        }
+                        speedUnknown = !trial.completed() && !trial.readable();
+                    }
                     watchedThisRun++;
                     String done = "✓ " + label + " · " + formatDuration(System.currentTimeMillis() - videoStartedAt);
-                    if (!ended) {
+                    if (!ended || speedUnknown) {
                         unconfirmedThisRun++;
+                    }
+                    if (!ended) {
                         done += " (학습 종료는 확인하지 못했습니다)";
                     }
                     log.success(done);
-                    mark(video, ended ? StudyItem.State.DONE : StudyItem.State.UNCONFIRMED,
-                            ended ? null : "학습 종료를 확인하지 못했습니다.");
+                    mark(video, ended && !speedUnknown ? StudyItem.State.DONE : StudyItem.State.UNCONFIRMED,
+                            !ended ? "학습 종료를 확인하지 못했습니다."
+                                    : speedUnknown ? "배속이 인정됐는지 확인하지 못했습니다." : null);
                 } catch (InterruptedException e) {
                     return;
                 }
             }
         }
         reachedEnd = true;
+    }
+
+    // ---------------------------------------------------------------- 배속 (테스트 기능)
+
+    private void notifyPlaybackRate() {
+        double rate = speedOff ? 1 : speed.rate();
+        SwingUtilities.invokeLater(() -> studyListener.onPlaybackRate(rate));
+    }
+
+    private void turnSpeedOff() {
+        speedOff = true;
+        notifyPlaybackRate();
+    }
+
+    /**
+     * 배속으로 본 영상을 사이트가 얼마나 인정했는지 강의 목록을 새로 읽어 확인한다.
+     * 반영이 늦을 수 있으므로 인정된 것으로 나오지 않으면 몇 번 다시 읽는다.
+     */
+    private SpeedTrial measureSpeed(Lecture lecture, Video video) throws InterruptedException {
+        log.status("배속 확인 중 · " + lecture.getTitle() + " · " + video.getTitle());
+        int before = video.hasProgress() ? video.getStudiedMinutes() : 0;
+        SpeedTrial trial = null;
+        for (int i = 0; i < SPEED_CHECK_TRIES; i++) {
+            if (i > 0) {
+                Thread.sleep(Duration.ofSeconds(SPEED_CHECK_WAIT_SEC));
+            }
+            trial = readStudied(lecture, video, before);
+            if (trial.completed() || trial.verdict() == SpeedTrial.Verdict.ACCEPTED) {
+                break;
+            }
+        }
+        return trial;
+    }
+
+    private SpeedTrial readStudied(Lecture lecture, Video video, int before) throws InterruptedException {
+        int after = -1;
+        boolean completed = false;
+        try {
+            switchToMainWindow();
+            driver.get(studyUrl);
+            // 새로 읽은 목록은 모두 접혀 있다
+            expandClickedAt.clear();
+            WebDriverWait listWait = new WebDriverWait(driver, Duration.ofSeconds(VIEW_BUTTON_WAIT_SEC));
+            listWait.until(ExpectedConditions.presenceOfElementLocated(By.id(lecture.getId())));
+            expandLecture(lecture);
+            WebElement row = listWait.until(ExpectedConditions.presenceOfElementLocated(By.id(video.getId())));
+            completed = isWatched(row);
+            Matcher progress = PROGRESS_PATTERN.matcher(textOf(row));
+            if (progress.find()) {
+                after = Integer.parseInt(progress.group(1));
+                video.setProgress(video.getStudiedMinutes(), Integer.parseInt(progress.group(2)));
+            }
+        } catch (Exception e) {
+            if (isStopping()) {
+                throw new InterruptedException();
+            }
+            System.err.println("배속 확인 중 강의 목록을 읽지 못했습니다: " + e.getMessage());
+        }
+        return new SpeedTrial(realMillis / 60000, contentMillis / 60000, before, after, completed);
+    }
+
+    // 결과를 기록에 남기고, 배속을 계속 쓸지 정한다. 이 영상을 1배로 마저 봐야 하면 true
+    private boolean needsNormalSpeed(SpeedTrial trial) {
+        String measured = String.format(" · %s속으로 %.0f분 재생, ", speed.label(), trial.realMinutes())
+                + (trial.readable() ? "학습 시간 " + trial.gained() + "분 늘어남" : "목록에 학습 시간 없음");
+        switch (trial.verdict()) {
+            case ACCEPTED -> {
+                speedConfirmed = true;
+                log.success("    배속이 인정됩니다" + measured);
+            }
+            case REJECTED -> {
+                turnSpeedOff();
+                log.warn("    배속이 인정되지 않아 1배로 봅니다" + measured);
+            }
+            case TOO_SHORT -> log.info("    영상이 짧아 배속은 다음 영상에서 확인합니다" + measured);
+            case UNKNOWN -> {
+                turnSpeedOff();
+                log.warn("    배속이 인정되는지 알 수 없어 1배로 봅니다" + measured);
+            }
+        }
+        return !trial.completed() && trial.readable() && trial.verdict() != SpeedTrial.Verdict.ACCEPTED;
+    }
+
+    // 플레이어의 속도를 맞춘다. 플레이어 API와 영상 요소 양쪽에 알린다
+    private void applyPlaybackRate(double rate) {
+        try {
+            js.executeScript("var r = arguments[0], p = window.jwplayer && jwplayer();"
+                    + "if (p && p.setPlaybackRate) { p.setPlaybackRate(r); }"
+                    + "var v = document.querySelector('video');"
+                    + "if (v && Math.abs(v.playbackRate - r) > 0.01) { v.playbackRate = r; }", rate);
+        } catch (Exception ignored) {
+            // 다음 확인 때 다시 시도
+        }
     }
 
     /**
@@ -829,6 +977,7 @@ public class AutoPlayer {
      * 현재 플레이어를 실제로 재생한 시간이 영상 길이의 VIDEO_ELAPSE_PERCENT가 될 때까지 지켜본다.
      * 사이트는 재생 위치가 아니라 '재생 중이었던 시간'을 진도로 쌓는다. 이어보기로 뒤에서 시작해도 그만큼은 쳐 주지 않으므로
      * 같은 방식으로 재생 중인 시간만 센다. 멈춰 있으면 다시 재생하고, 끝까지 갔는데 모자라면 처음부터 다시 본다.
+     * 배속이면 그동안 지나간 영상의 길이로 센다. 사이트가 그렇게 인정하는지는 다 본 뒤에 확인한다. (measureSpeed)
      *
      * @param alreadySeconds 강의 목록에 나온 지금까지의 학습 시간(초). 이만큼은 이미 들은 것으로 치고 남은 만큼만 재생한다.
      *                       모르면 -1 (이번 실행에서 60%를 새로 채움)
@@ -836,11 +985,12 @@ public class AutoPlayer {
      */
     private String watchingVideo(String title, WebElement currentFrame, long alreadySeconds) throws InterruptedException {
         isPlayingVideo = true;
-        long startedAt = System.currentTimeMillis();
+        long startedAt = clock.getAsLong();
         boolean fromList = alreadySeconds >= 0;
         long alreadyMillis = fromList ? alreadySeconds * 1000 : 0;
         boolean remainingLogged = false;
-        long playedMillis = 0;
+        double playedMillis = 0;
+        int speedTries = 0;            // 플레이어가 바란 속도가 아니어서 잇달아 맞춘 수
         long lastPlayingAt = 0;        // 직전 확인 때 재생 중이었으면 그 시각
         long stoppedSince = startedAt; // 재생 중이 아니게 된 시각 (재생 중이면 0)
         long lastResumeAt = 0;
@@ -862,7 +1012,7 @@ public class AutoPlayer {
             }
 
             PlayerState state = readPlayerState();
-            long now = System.currentTimeMillis();
+            long now = clock.getAsLong();
             // 플레이어 API가 없으면 재생 위치가 조금씩 늘어나는지로 판단 (이어보기 같은 큰 이동은 재생으로 치지 않음)
             boolean playing = state.state() != null
                     ? "playing".equals(state.state())
@@ -870,8 +1020,25 @@ public class AutoPlayer {
             lastPosition = state.position();
 
             if (playing) {
+                // 배속을 켰을 때만 플레이어의 속도를 믿는다. 바란 속도보다 많이 세지는 않는다
+                double rate = playbackRate == 1 ? 1 : Math.min(state.rate(), playbackRate);
                 if (lastPlayingAt > 0) {
-                    playedMillis += now - lastPlayingAt;
+                    playedMillis += (now - lastPlayingAt) * rate;
+                    realMillis += now - lastPlayingAt;
+                    contentMillis += (now - lastPlayingAt) * rate;
+                }
+                // 배속으로 시작한 수강에서만 속도를 맞춘다. 1배로 돌아왔는데 플레이어에 배속이 남아 있으면 그것도 푼다
+                if (speed != PlaybackSpeed.NORMAL) {
+                    if (Math.abs(state.rate() - playbackRate) <= 0.01) {
+                        speedTries = 0;
+                    } else if (speedTries++ < SPEED_SET_TRIES) {
+                        applyPlaybackRate(playbackRate);
+                    } else if (playbackRate != 1) {
+                        log.warn("    배속 재생이 되지 않아 1배로 봅니다.");
+                        playbackRate = 1;
+                        applyPlaybackRate(1);
+                        turnSpeedOff();
+                    }
                 }
                 lastPlayingAt = now;
                 stoppedSince = 0;
@@ -888,14 +1055,15 @@ public class AutoPlayer {
                         + (fromList ? Duration.ofSeconds(PROGRESS_MARGIN_SEC).toMillis() : 0);
                 if (fromList && !remainingLogged) {
                     long remainingMinutes = (long) Math.ceil(Math.max(0, targetMillis - alreadyMillis) / 60000.0);
-                    log.info("    지금까지 " + alreadySeconds / 60 + "분 학습 · 기준까지 " + remainingMinutes + "분 더 재생");
+                    log.info("    지금까지 " + alreadySeconds / 60 + "분 학습 · 기준까지 " + remainingMinutes + "분 더 재생"
+                            + (playbackRate == 1 ? "" : " (" + speed.label() + "속으로 " + (int) Math.ceil(remainingMinutes / playbackRate) + "분)"));
                     remainingLogged = true;
                 }
-                long studiedMillis = alreadyMillis + playedMillis;
+                long studiedMillis = alreadyMillis + (long) playedMillis;
                 // 영상 길이가 아니라 다음 영상으로 넘어가는 기준까지를 센다 (막대가 다 차면 넘어간다)
                 long leftMillis = Math.max(0, targetMillis - studiedMillis);
                 double percent = studiedMillis * 100.0 / targetMillis;
-                log.progress(title, (leftMillis + 999) / 1000, percent);
+                log.progress(title, (long) Math.ceil(leftMillis / playbackRate / 1000), percent);
                 if (studiedMillis >= targetMillis) {
                     // 학습 종료(endVideo)까지는 재생 중으로 둔다
                     return null;
@@ -927,7 +1095,7 @@ public class AutoPlayer {
     }
 
     /** 플레이어 상태. state는 JW Player의 getState() 값이고, API가 없으면 null (재생 위치·길이는 화면 글자로 읽음) */
-    private record PlayerState(String state, double position, double duration) {
+    private record PlayerState(String state, double position, double duration, double rate) {
     }
 
     private PlayerState readPlayerState() {
@@ -935,17 +1103,19 @@ public class AutoPlayer {
             Object result = js.executeScript(
                     "var p = window.jwplayer && jwplayer();" +
                     "if (!p || !p.getState) { return null; }" +
-                    "return [String(p.getState()), Number(p.getPosition()) || 0, Number(p.getDuration()) || 0];");
-            if (result instanceof List<?> values && values.size() == 3) {
+                    "var v = document.querySelector('video');" +
+                    "return [String(p.getState()), Number(p.getPosition()) || 0, Number(p.getDuration()) || 0," +
+                    " Number(v ? v.playbackRate : p.getPlaybackRate && p.getPlaybackRate()) || 1];");
+            if (result instanceof List<?> values && values.size() == 4) {
                 double duration = ((Number) values.get(2)).doubleValue();
                 return new PlayerState((String) values.get(0), ((Number) values.get(1)).doubleValue(),
-                        Double.isFinite(duration) ? duration : 0);
+                        Double.isFinite(duration) ? duration : 0, ((Number) values.get(3)).doubleValue());
             }
         } catch (Exception e) {
             // 플레이어 API를 못 쓰면 화면 글자로
         }
         return new PlayerState(null, stringToSecond(playerText(PlayerSelector.ELAPSED)),
-                stringToSecond(playerText(PlayerSelector.TOTAL_DURATION)));
+                stringToSecond(playerText(PlayerSelector.TOTAL_DURATION)), 1);
     }
 
     /**

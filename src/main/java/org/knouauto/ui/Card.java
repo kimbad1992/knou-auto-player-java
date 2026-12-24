@@ -104,6 +104,35 @@ public class Card extends JPanel {
         return row;
     }
 
+    /** 이름과 설명 + 오른쪽 끝에서 여럿 중 하나 고르기 */
+    public static JPanel choiceRow(String label, String description, SegmentedControl choice) {
+        JLabel name = new JLabel(label);
+        name.setForeground(Theme.INK);
+        JLabel detail = Theme.muted(description);
+        detail.setMinimumSize(new Dimension(0, detail.getPreferredSize().height));
+        choice.getAccessibleContext().setAccessibleName(label);
+        choice.getAccessibleContext().setAccessibleDescription(description);
+        choice.addPropertyChangeListener("enabled",
+                e -> name.setForeground(choice.isEnabled() ? Theme.INK : Theme.MUTED));
+
+        JPanel text = new JPanel();
+        text.setOpaque(false);
+        text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+        name.setAlignmentX(Component.LEFT_ALIGNMENT);
+        detail.setAlignmentX(Component.LEFT_ALIGNMENT);
+        text.add(name);
+        text.add(Box.createVerticalStrut(UIScale.scale(2)));
+        text.add(detail);
+
+        JPanel row = rowPanel(ROW_HEIGHT);
+        row.add(centered(text), BorderLayout.CENTER);
+        // 스위치와 오른쪽 끝을 맞춘다 (스위치는 바깥 테두리 자리만큼 안쪽에 그려진다)
+        JComponent end = centered(choice);
+        end.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, UIScale.scale(ToggleSwitch.FOCUS_MARGIN)));
+        row.add(end, BorderLayout.EAST);
+        return row;
+    }
+
     /** 이름 + 나머지 너비를 채우는 입력란 */
     public static JPanel fieldRow(String label, JComponent field) {
         JLabel name = new JLabel(label);

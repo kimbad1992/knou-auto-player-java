@@ -70,6 +70,7 @@ public final class StudyPage extends JPanel {
 
     // 볼 영상 목록. 아직 없으면 null
     private StudyProgress progress;
+    private double playbackRate = 1;
     private final List<ItemRow> rows = new ArrayList<>();
     private final List<GroupRow> groups = new ArrayList<>();
     /** 화면에 적은 끝나는 때(1970년부터 센 분). 아직 적지 않았으면 -1 */
@@ -234,6 +235,7 @@ public final class StudyPage extends JPanel {
     public void showItems(List<StudyItem> items) {
         clearContent();
         progress = new StudyProgress(items);
+        progress.playbackRate(playbackRate);
         String lecture = null;
         for (StudyItem item : items) {
             if (!item.lecture().equals(lecture)) {
@@ -252,6 +254,21 @@ public final class StudyPage extends JPanel {
         refreshSummary();
         cards.show(cardHolder, CARD_LIST);
         scrollToTop();
+    }
+
+    /** 앞으로 볼 영상의 재생 속도. 남은 시간을 다시 어림한다 */
+    public void setPlaybackRate(double rate) {
+        playbackRate = rate;
+        if (progress == null) {
+            return;
+        }
+        progress.playbackRate(rate);
+        for (int i = 0; i < rows.size(); i++) {
+            if (progress.state(i) == State.WAITING) {
+                rows.get(i).show(State.WAITING, null, progress.minutesLeft(i));
+            }
+        }
+        refreshSummary();
     }
 
     /** 영상 하나의 상태를 바꾼다. */
@@ -284,7 +301,7 @@ public final class StudyPage extends JPanel {
         progress.playingSecondsLeft(seconds);
         int after = progress.minutesLeft(index);
         if (before != after || !rows.get(index).timed) {
-            rows.get(index).show(State.PLAYING, null, after);
+            rows.get(index).show(State.PLAYING, rows.get(index).reason, after);
             rows.get(index).timed = true;
             refreshSummary();
         }
@@ -398,6 +415,7 @@ public final class StudyPage extends JPanel {
         private final JLabel note = shrinking(Theme.muted(""));
         private final JLabel time = Theme.muted("");
         boolean timed;
+        String reason;
 
         ItemRow(String title) {
             super(10);
@@ -416,6 +434,7 @@ public final class StudyPage extends JPanel {
         void show(State state, String reason, int minutes) {
             boolean problem = state == State.FAILED || state == State.UNCONFIRMED;
             timed = false;
+            this.reason = reason;
             icon.setIcon(new StateIcon(state));
             icon.setVerticalAlignment(reason == null ? SwingConstants.CENTER : SwingConstants.TOP);
             name.setFont(state == State.PLAYING ? Theme.semibold(Theme.SIZE_BODY) : Theme.font(Theme.SIZE_BODY));

@@ -3,6 +3,8 @@ package org.knouauto.settings;
 import com.github.javakeyring.Keyring;
 import com.github.javakeyring.PasswordAccessException;
 
+import org.knouauto.model.PlaybackSpeed;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +26,7 @@ public class AutoLoginStore {
     private static final String KEY_MUTE_AUDIO = "muteAudio";
     private static final String KEY_OVER_LIMIT = "overLimit";
     private static final String KEY_SKIP_LECTURE_POPUP = "skipLecturePopup";
+    private static final String KEY_SPEED = "speedPercent";
     private static final String KEY_SELECTED_LECTURES = "selectedLectures";
 
     // 과목 제목 구분자 (제목에 들어갈 일이 없는 제어 문자)
@@ -32,7 +35,8 @@ public class AutoLoginStore {
     private final Preferences prefs = Preferences.userNodeForPackage(AutoLoginStore.class);
 
     /** 수강 방식 */
-    public record Options(boolean headless, boolean muteAudio, boolean overLimit, boolean skipLecturePopup) {
+    public record Options(boolean headless, boolean muteAudio, boolean overLimit, boolean skipLecturePopup,
+                          PlaybackSpeed speed) {
     }
 
     /** @param defaults 아직 저장한 적이 없는 항목에 쓸 값 */
@@ -41,7 +45,8 @@ public class AutoLoginStore {
                 prefs.getBoolean(KEY_HEADLESS, defaults.headless()),
                 prefs.getBoolean(KEY_MUTE_AUDIO, defaults.muteAudio()),
                 prefs.getBoolean(KEY_OVER_LIMIT, defaults.overLimit()),
-                prefs.getBoolean(KEY_SKIP_LECTURE_POPUP, defaults.skipLecturePopup()));
+                prefs.getBoolean(KEY_SKIP_LECTURE_POPUP, defaults.skipLecturePopup()),
+                PlaybackSpeed.ofPercent(prefs.getInt(KEY_SPEED, defaults.speed().percent())));
     }
 
     public void saveOptions(Options options) throws Exception {
@@ -49,6 +54,7 @@ public class AutoLoginStore {
         prefs.putBoolean(KEY_MUTE_AUDIO, options.muteAudio());
         prefs.putBoolean(KEY_OVER_LIMIT, options.overLimit());
         prefs.putBoolean(KEY_SKIP_LECTURE_POPUP, options.skipLecturePopup());
+        prefs.putInt(KEY_SPEED, options.speed().percent());
         prefs.flush();
     }
 

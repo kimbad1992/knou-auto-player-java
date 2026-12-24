@@ -19,6 +19,9 @@ public interface StudyListener {
     /** 이번 실행에서 볼 영상이 정해졌다. (볼 차례대로) */
     void onStudyItems(List<StudyItem> items);
 
+    /** 앞으로 볼 영상의 재생 속도. 남은 시간을 어림하는 데 쓴다 */
+    void onPlaybackRate(double rate);
+
     /**
      * 영상 하나의 상태가 바뀌었다.
      *

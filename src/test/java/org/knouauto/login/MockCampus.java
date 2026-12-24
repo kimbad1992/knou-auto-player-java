@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -66,9 +67,14 @@ public final class MockCampus implements AutoCloseable {
     /**
      * 과목 안의 영상.
      *
-     * @param studied 목록에 "N분 / M분"으로 보일 학습 시간. 없으면 빈 문자열
+     * @param studied    목록에 "N분 / M분"으로 보일 학습 시간. 없으면 빈 문자열
+     * @param afterStudy 학습을 마칠 때마다 차례로 바뀌는 학습 시간. "완료"가 들어 있으면 수강완료로도 표시한다
      */
-    public record Clip(String title, ClipKind kind, String studied) {
+    public record Clip(String title, ClipKind kind, String studied, List<String> afterStudy) {
+        public Clip(String title, ClipKind kind, String studied) {
+            this(title, kind, studied, List.of());
+        }
+
         public Clip(String title, ClipKind kind) {
             this(title, kind, "");
         }
@@ -77,6 +83,10 @@ public final class MockCampus implements AutoCloseable {
     public enum ClipKind {
         /** 길이 2초. 재생 버튼을 누르면 재생되고, 학습 종료를 확인하는 창이 뜬다 */
         PLAYABLE,
+        /** 길이 20분. 배속을 받아 주고, 다음에 열 때도 그 속도로 시작한다 */
+        LONG,
+        /** 길이 20분. 플레이어가 배속을 받아 주지 않는다 */
+        LONG_FIXED_SPEED,
         /** 이미 수강을 마침 */
         WATCHED,
         /** 아직 열리지 않음 */
@@ -133,6 +143,10 @@ public final class MockCampus implements AutoCloseable {
     public final AtomicInteger skipCookiesIssued = new AtomicInteger();
     public final AtomicInteger twoFactorChecks = new AtomicInteger();
     public final AtomicInteger twoFactorSkipped = new AtomicInteger();
+    /** 영상("과목 번호-영상 번호")마다 학습을 마친 수 */
+    public final Map<String, Integer> studyEnds = new ConcurrentHashMap<>();
+    /** 학습을 마칠 때 플레이어의 속도 (마친 순서대로) */
+    public final List<String> endSpeeds = new CopyOnWriteArrayList<>();
 
     // 실제 로그인 화면은 테스트 실행당 한 번만 받는다 (학교 서버에 요청을 반복하지 않도록)
     private static String realLoginPage;
@@ -268,7 +282,13 @@ public final class MockCampus implements AutoCloseable {
                         redirect(exchange, LOGIN_PATH);
                     }
                 }
-                case "/mock/player" -> html(exchange, playerPage(clip(exchange)));
+                case "/mock/player" -> html(exchange, playerPage(clip(exchange), exchange.getRequestURI().getQuery()));
+                case "/mock/end" -> {
+                    Map<String, String> query = query(exchange);
+                    studyEnds.merge(query.get("c") + "-" + query.get("v"), 1, Integer::sum);
+                    endSpeeds.add(query.get("speed"));
+                    json(exchange, "{}");
+                }
                 case "/mock/vod" -> html(exchange, vodPage(clip(exchange)));
                 default -> {
                     // 실제 화면의 스크립트가 부르는 부가 요청(다국어 파일 등)은 없는 것으로 답한다
@@ -315,9 +335,11 @@ public final class MockCampus implements AutoCloseable {
             List<Clip> clips = list.get(c).clips();
             for (int v = 0; v < clips.size(); v++) {
                 Clip clip = clips.get(v);
+                String studied = studied(clip, studyEnds.getOrDefault(c + "-" + v, 0));
+                boolean watched = clip.kind() == ClipKind.WATCHED || studied.contains("완료");
                 page.append("<li id=\"clip-").append(c).append('-').append(v).append("\"><span class=\"lecture-title\">")
-                        .append(clip.title()).append("</span> <span>").append(clip.studied()).append("</span>")
-                        .append("<a class=\"ch").append(clip.kind() == ClipKind.WATCHED ? " on" : "").append("\"></a>")
+                        .append(clip.title()).append("</span> <span>").append(studied).append("</span>")
+                        .append("<a class=\"ch").append(watched ? " on" : "").append("\"></a>")
                         .append("<fieldset><a class=\"ch on\"></a></fieldset>")
                         .append(clip.kind() == ClipKind.WAITING ? "<span class=\"con-waiting\">대기</span>" : "")
                         .append("<a class=\"btn lecture-view\" href=\"#\" onclick=\"window.open('/mock/player?c=").append(c)
@@ -328,7 +350,12 @@ public final class MockCampus implements AutoCloseable {
         return page.append("</body></html>").toString();
     }
 
-    private static String playerPage(Clip clip) {
+    private static String studied(Clip clip, int ends) {
+        return ends == 0 || clip.afterStudy().isEmpty() ? clip.studied()
+                : clip.afterStudy().get(Math.min(ends, clip.afterStudy().size()) - 1);
+    }
+
+    private static String playerPage(Clip clip, String position) {
         String query = "/mock/vod?" + "kind=" + clip.kind();
         String frame = "<iframe id=\"ifrmVODPlayer_0\" width=\"600\" height=\"400\" src=\"" + query + "\"></iframe>";
         return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\"><title>재생</title></head><body>"
@@ -336,7 +363,7 @@ public final class MockCampus implements AutoCloseable {
             case OVER_LIMIT -> "<script>setTimeout(function(){alert('일일 수강 한도를 초과하였습니다.')},50)</script>";
             case NEVER_READY -> "";
             default -> frame;
-        } + "<script>function fnStudyEnd(){"
+        } + "<script>function fnStudyEnd(){var x=new XMLHttpRequest();x.open('GET','/mock/end?" + position + "&speed='+(localStorage.speed||1),false);x.send();"
                 + (clip.kind() == ClipKind.NO_END_CONFIRM ? "" : "alert('학습을 종료합니다.');") + "window.close();}</script>"
                 + "</body></html>";
     }
@@ -344,19 +371,27 @@ public final class MockCampus implements AutoCloseable {
     private static String vodPage(Clip clip) {
         String button = clip.kind() == ClipKind.NO_PLAY_BUTTON ? ""
                 : "<button class=\"jw-icon-display2\" onclick=\"state='playing'\">재생</button>";
+        boolean isLong = clip.kind() == ClipKind.LONG || clip.kind() == ClipKind.LONG_FIXED_SPEED;
         return "<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"UTF-8\"></head><body>" + button
                 + "<button id=\"wp_elearning_seek\">이어보기</button>"
-                + "<script>var state='idle';function jwplayer(){return{getState:function(){return state},"
-                + "getPosition:function(){return 1},getDuration:function(){return 2},"
+                + "<script>var state='idle',rate=Number(localStorage.speed)||1;function jwplayer(){return{getState:function(){return state},"
+                + "getPosition:function(){return 1},getDuration:function(){return " + (isLong ? 1200 : 2) + "},"
+                + "getPlaybackRate:function(){return rate},setPlaybackRate:function(r){"
+                + (clip.kind() == ClipKind.LONG_FIXED_SPEED ? "" : "rate=localStorage.speed=r") + "},"
                 + "play:function(){state='playing'},pause:function(){state='paused'}}}</script></body></html>";
     }
 
-    private Clip clip(HttpExchange exchange) {
+    private static Map<String, String> query(HttpExchange exchange) {
         Map<String, String> query = new HashMap<>();
         for (String pair : exchange.getRequestURI().getQuery().split("&")) {
             String[] parts = pair.split("=", 2);
             query.put(parts[0], parts[1]);
         }
+        return query;
+    }
+
+    private Clip clip(HttpExchange exchange) {
+        Map<String, String> query = query(exchange);
         if (query.containsKey("kind")) {
             return new Clip("", ClipKind.valueOf(query.get("kind")));
         }

@@ -143,7 +143,7 @@ class MainWindowStatusTest {
         // 길이 2초짜리 영상이 계속 재생되는 플레이어. 60%인 1.2초를 재생하면 다음 영상으로 넘어간다
         JavascriptExecutor player = (JavascriptExecutor) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{JavascriptExecutor.class}, (proxy, method, args) ->
-                        ((String) args[0]).contains("jwplayer") ? List.of("playing", 1.0, 2.0) : Boolean.FALSE);
+                        ((String) args[0]).contains("jwplayer") ? List.of("playing", 1.0, 2.0, 1.0) : Boolean.FALSE);
         AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
         setField(autoPlayer, "js", player);
 
@@ -173,6 +173,27 @@ class MainWindowStatusTest {
         assertTrue(option("skipLecturePopupCheckBox").isSelected(), "이전 선택으로 바로 시작을 켰다");
         assertTrue(option("headlessCheckBox").isSelected(), "건드리지 않은 것은 처음 값");
         assertFalse(option("autoLoginCheckBox").isSelected(), "자동 로그인은 켜지지 않는다");
+    }
+
+    // 재생 속도는 처음에 1배이고, 바꾸면 다음에도 그대로다. 수강 중에는 바꿀 수 없다
+    @Test
+    void playbackSpeedIsKeptAndLockedWhileRunning() throws Exception {
+        assertEquals(0, speedChoice().getSelectedIndex());
+        onEdt(() -> speedChoice().setSelectedIndex(2));
+        reopen();
+        assertEquals(2, speedChoice().getSelectedIndex());
+        assertTrue(option("muteAudioCheckBox").isSelected(), "다른 설정은 그대로");
+        onEdt(() -> {
+            text(gui, "userIdField").setText("tester01");
+            text(gui, "passwordField").setText("mock-pass-1!");
+        });
+        assertTrue(label("detailLabel").endsWith("2배속"), label("detailLabel"));
+        onEdt(() -> invoke(gui, "setRunning", boolean.class, true));
+        assertFalse(speedChoice().isEnabled());
+    }
+
+    private SegmentedControl speedChoice() throws Exception {
+        return (SegmentedControl) field(gui, "speedChoice");
     }
 
     @Test

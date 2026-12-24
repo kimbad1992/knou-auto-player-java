@@ -3,6 +3,7 @@ package org.knouauto;
 import com.formdev.flatlaf.ui.FlatUIUtils;
 import org.knouauto.logger.ColorLogger;
 import org.knouauto.login.LoginFailedException;
+import org.knouauto.model.PlaybackSpeed;
 import org.knouauto.model.RunResult;
 import org.knouauto.model.StudyItem;
 import org.knouauto.model.StudyProgress;
@@ -36,6 +37,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -82,6 +84,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     private JCheckBox muteAudioCheckBox;
     private JCheckBox overLimitCheckBox;
     private JCheckBox autoLoginCheckBox;
+    private SegmentedControl speedChoice;
     private JCheckBox skipLecturePopupCheckBox;
     private JComponent accountErrorRow;
     private WrapText accountError;
@@ -109,6 +112,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
     // 저장된 자동 로그인 정보로 시작된 경우 true (사용자가 직접 누르면 false)
     private boolean startedByAutoLogin = false;
     private boolean running = false;
+    private boolean loadingOptions = false;
     // 사이트가 아이디/비밀번호를 거부했다: 정리가 끝나면 설정 화면에서 알리고, 고치거나 다시 시작할 때까지 유지한다
     private boolean loginRejected = false;
     // 이번 실행에서 로그인에 성공했다
@@ -250,6 +254,8 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         options.addRow(Card.switchRow("음소거", null, muteAudioCheckBox));
         options.addRow(Card.switchRow("하루 한도에 도달하면 다음 과목 수강", null, overLimitCheckBox));
         options.addRow(Card.switchRow("지난번 과목으로 바로 시작", null, skipLecturePopupCheckBox));
+        speedChoice = new SegmentedControl(Arrays.stream(PlaybackSpeed.values()).map(PlaybackSpeed::label).toArray(String[]::new));
+        options.addRow(Card.choiceRow("재생 속도", "테스트 기능", speedChoice));
 
         JPanel body = Theme.clear(new ScrollBody());
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
@@ -389,6 +395,9 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         if (skipLecturePopupCheckBox.isSelected()) {
             on.add("지난번 과목으로 시작");
         }
+        if (selectedSpeed() != PlaybackSpeed.NORMAL) {
+            on.add(selectedSpeed().label() + "속");
+        }
         return on.isEmpty() ? "켜 둔 수강 방식 없음" : String.join(" · ", on);
     }
 
@@ -514,6 +523,13 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
             // 자동 로그인을 쓰지 않아도 다음에 켤 때 그대로이도록 바꾸는 즉시 저장
             option.addActionListener(e -> saveOptions());
         }
+        speedChoice.addChangeListener(() -> {
+            updateStartButtonState();
+            // 저장된 값을 화면에 옮기는 중이면 다시 저장하지 않는다
+            if (!loadingOptions) {
+                saveOptions();
+            }
+        });
 
         DocumentListener inputWatcher = new DocumentListener() {
             @Override
@@ -634,7 +650,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         showBusy("시작하는 중");
         // 창이 숨겨져 있어도 어떤 방식으로 돌아가는지 알 수 있게 기록 첫 줄에 남긴다
         log.info("수강 방식: " + optionSummaryText());
-        autoPlayer.start(userId, userPassword, enableHeadless, muteAudio, overLimit, skipChoice, lectures);
+        autoPlayer.start(userId, userPassword, enableHeadless, muteAudio, overLimit, skipChoice, lectures, selectedSpeed());
     }
 
     private void requestStop() {
@@ -677,6 +693,7 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         userIdField.setEnabled(!running);
         passwordField.setEnabled(!running);
         options().forEach(option -> option.setEnabled(!running));
+        speedChoice.setEnabled(!running);
         optionsLockedLabel.setVisible(running);
     }
 
@@ -752,6 +769,11 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
         if (running) {
             studyPage.showItems(items);
         }
+    }
+
+    @Override
+    public void onPlaybackRate(double rate) {
+        studyPage.setPlaybackRate(rate);
     }
 
     @Override
@@ -1060,16 +1082,23 @@ public class GUI extends JFrame implements ColorLogger.StatusListener, StudyList
 
     private AutoLoginStore.Options selectedOptions() {
         return new AutoLoginStore.Options(headlessCheckBox.isSelected(), muteAudioCheckBox.isSelected(),
-                overLimitCheckBox.isSelected(), skipLecturePopupCheckBox.isSelected());
+                overLimitCheckBox.isSelected(), skipLecturePopupCheckBox.isSelected(), selectedSpeed());
+    }
+
+    private PlaybackSpeed selectedSpeed() {
+        return PlaybackSpeed.values()[speedChoice.getSelectedIndex()];
     }
 
     // 전에 바꾼 값이 있으면 그 값으로, 없으면 지금 화면의 처음 값 그대로
     private void loadOptions() {
         AutoLoginStore.Options saved = autoLoginStore.loadOptions(selectedOptions());
+        loadingOptions = true;
         headlessCheckBox.setSelected(saved.headless());
         muteAudioCheckBox.setSelected(saved.muteAudio());
         overLimitCheckBox.setSelected(saved.overLimit());
         skipLecturePopupCheckBox.setSelected(saved.skipLecturePopup());
+        speedChoice.setSelectedIndex(saved.speed().ordinal());
+        loadingOptions = false;
     }
 
     private void saveOptions() {

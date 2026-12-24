@@ -22,7 +22,7 @@ public class ToggleSwitch extends JCheckBox {
     private static final int KNOB_WIDTH = 18;
     private static final int KNOB_INSET = 3;
     // 키보드로 골랐을 때 바깥에 그리는 테두리의 자리
-    private static final int FOCUS_MARGIN = 3;
+    static final int FOCUS_MARGIN = 3;
     private static final int SLIDE_MILLIS = 140;
 
     // 0 = 꺼짐, 1 = 켜짐. 바뀔 때 잠깐 사이값을 지난다.

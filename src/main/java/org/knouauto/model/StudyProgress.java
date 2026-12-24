@@ -21,6 +21,7 @@ public final class StudyProgress {
     private final State[] states;
     /** 재생 중인 영상의 남은 시간(초). 아직 모르면 -1 */
     private long playingSecondsLeft = -1;
+    private double playbackRate = 1;
 
     public StudyProgress(List<StudyItem> items) {
         this.items = List.copyOf(items);
@@ -43,6 +44,11 @@ public final class StudyProgress {
 
     public void playingSecondsLeft(long seconds) {
         playingSecondsLeft = seconds;
+    }
+
+    /** 아직 차례가 오지 않은 영상을 볼 속도 */
+    public void playbackRate(double rate) {
+        playbackRate = rate;
     }
 
     /** 재생 중인 영상의 자리. 없으면 -1 */
@@ -108,7 +114,8 @@ public final class StudyProgress {
         if (states[index] == State.PLAYING && playingSecondsLeft >= 0) {
             return (int) Math.ceil(playingSecondsLeft / 60.0);
         }
-        return items.get(index).minutesLeft();
+        int minutes = items.get(index).minutesLeft();
+        return minutes == StudyItem.UNKNOWN ? minutes : (int) Math.ceil(minutes / playbackRate);
     }
 
     /** 모두 볼 때까지 남은 시간(분). 하나라도 모르면 {@link StudyItem#UNKNOWN} */
