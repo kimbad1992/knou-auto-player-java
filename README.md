@@ -3,8 +3,13 @@
 방송통신대학교(KNOU) 강의 영상 자동 재생기
 
 <p align="center">
-  <img src="docs/screenshot.png" width="544" alt="KNOU Auto Player 실행 화면">
+  <img src="docs/images/run.gif" width="400" alt="과목을 고르고 영상 세 개를 다 볼 때까지의 화면">
 </p>
+<p align="center"><sub>모의 사이트에서 빠르게 돌린 화면입니다. 과목과 시간은 예시입니다.</sub></p>
+
+| 과목 고르기 | 끝난 뒤 | 설정 |
+| :---: | :---: | :---: |
+| <img src="docs/images/choose.png" width="240" alt="과목 고르기 화면"> | <img src="docs/images/result.png" width="240" alt="보지 못한 영상과 까닭이 표시된 결과 화면"> | <img src="docs/images/settings.png" width="240" alt="재생 속도가 추가된 설정 화면"> |
 
 같이 방통대 다니는 친구들이 파이썬 설치 없이 쓸 수 있도록
 Aiden Lee님의 [knou-auto-player](https://github.com/leegeunhyeok/knou-auto-player)를 Java Swing으로 포팅했습니다.
