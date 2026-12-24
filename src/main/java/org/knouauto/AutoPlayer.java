@@ -303,11 +303,7 @@ public class AutoPlayer {
         WebDriver current = driver;
         driver = null;
         if (current != null) {
-            try {
-                current.quit();
-            } catch (Exception e) {
-                System.err.println("브라우저 종료 실패: " + e.getMessage());
-            }
+            BrowserLauncher.quit(current);
         }
     }
 
@@ -1017,7 +1013,7 @@ public class AutoPlayer {
         return false;
     }
 
-    // 실행이 끝날 때 한 줄 요약. 같은 결과를 아래 판에도 보여 준다
+    // 실행이 끝날 때 한 줄 요약. 같은 결과를 아래 막대에도 보여 준다
     private RunResult logRunSummary(boolean cancelled) {
         RunResult.Counts counts = new RunResult.Counts(
                 watchedThisRun, failedThisRun, skippedThisRun, unconfirmedThisRun);

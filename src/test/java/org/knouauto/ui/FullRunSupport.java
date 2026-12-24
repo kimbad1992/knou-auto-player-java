@@ -99,7 +99,15 @@ abstract class FullRunSupport {
         }
         // 어떻게 끝나든 Chrome이 남지 않는다 (남으면 다음 실행에서 전용 정보를 쓸 수 없다).
         // chromedriver가 먼저 죽어 떨어져 나온 Chrome도 이 테스트의 정보 폴더로 찾는다
-        List<String> left = Stream.concat(
+        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        while (!browsersLeft().isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+        }
+        assertEquals(List.of(), browsersLeft());
+    }
+
+    private List<String> browsersLeft() {
+        return Stream.concat(
                         ProcessHandle.current().descendants()
                                 .filter(process -> process.info().command().orElse("").toLowerCase().contains("chrome")),
                         ProcessHandle.allProcesses()
@@ -108,7 +116,6 @@ abstract class FullRunSupport {
                 .map(process -> process.pid() + " " + process.info().command().orElse(""))
                 .distinct()
                 .toList();
-        assertEquals(List.of(), left);
     }
 
     // ---------------------------------------------------------------- 도우미

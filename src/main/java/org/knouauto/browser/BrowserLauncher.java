@@ -1,5 +1,6 @@
 package org.knouauto.browser;
 
+import org.openqa.selenium.HasCapabilities;
 import org.openqa.selenium.SessionNotCreatedException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
@@ -8,6 +9,10 @@ import org.openqa.selenium.chrome.ChromeOptions;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 /**
@@ -20,6 +25,9 @@ public final class BrowserLauncher {
 
     // 전용 프로필이 계속 커지지 않도록 디스크 캐시를 제한 (50MB)
     private static final long DISK_CACHE_BYTES = 50L * 1024 * 1024;
+
+    // 닫으라고 한 뒤 Chrome이 스스로 닫히기를 기다리는 시간 (보통 0.1초 안에 닫힌다)
+    private static final long CLOSE_WAIT_SECONDS = 3;
 
     private BrowserLauncher() {
     }
@@ -41,6 +49,47 @@ public final class BrowserLauncher {
             }
         }
         return new ChromeDriver(chromeOptions(headless, muteAudio, null));
+    }
+
+    /**
+     * 브라우저를 닫고, Chrome이 정말 닫혔는지 확인한다.
+     * 명령을 처리하던 중에 닫으면 chromedriver만 먼저 끝나 Chrome이 남을 수 있다. 남은 Chrome은 전용 프로필을 붙잡고 있어
+     * 다음 실행에서 임시 브라우저를 쓰게 만든다.
+     */
+    public static void quit(WebDriver driver) {
+        Optional<ProcessHandle> chrome = chromeProcess(driver);
+        try {
+            driver.quit();
+        } catch (Exception e) {
+            System.err.println("브라우저 종료 실패: " + e.getMessage());
+        }
+        chrome.ifPresent(process -> {
+            if (!closes(process)) {
+                process.destroy();
+                if (!closes(process)) {
+                    process.destroyForcibly();
+                }
+            }
+        });
+    }
+
+    // chromedriver가 알려 주는 Chrome의 프로세스. 알려 주지 않는 버전이면 empty
+    private static Optional<ProcessHandle> chromeProcess(WebDriver driver) {
+        return driver instanceof HasCapabilities browser
+                && browser.getCapabilities().getCapability("goog:processID") instanceof Number id
+                ? ProcessHandle.of(id.longValue()) : Optional.empty();
+    }
+
+    private static boolean closes(ProcessHandle process) {
+        try {
+            process.onExit().get(CLOSE_WAIT_SECONDS, TimeUnit.SECONDS);
+            return true;
+        } catch (TimeoutException | ExecutionException e) {
+            return !process.isAlive();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return !process.isAlive();
+        }
     }
 
     static ChromeOptions chromeOptions(boolean headless, boolean muteAudio, Path profileDirectory) {
