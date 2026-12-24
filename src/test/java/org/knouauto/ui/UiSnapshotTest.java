@@ -26,6 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.knouauto.ui.UiTestSupport.field;
 import static org.knouauto.ui.UiTestSupport.invoke;
@@ -88,6 +90,17 @@ class UiSnapshotTest {
                 gui.validate();
                 snapshot(gui, "main-choose");
                 assertNothingClipped(gui, "과목 고르기");
+                StudyPage page = (StudyPage) field(gui, "studyPage");
+                AbstractButton toggle = UiTestSupport.button(page, "toggleAllButton");
+                JLabel hint = (JLabel) field(page, "detail");
+                assertTrue(hint.isVisible());
+                assertTrue(toggle.getHeight() >= 24);
+                var bounds = toggle.getBounds();
+                toggle.doClick(0);
+                gui.validate();
+                assertFalse(hint.isVisible(), "직접 고르면 지난 선택 안내를 숨긴다");
+                assertEquals(bounds, toggle.getBounds(), "전체 선택과 전체 해제의 위치와 크기는 같다");
+                snapshot(gui, "main-choose-all");
                 invoke(gui, "endChoice");
 
                 // 수강 중

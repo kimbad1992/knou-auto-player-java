@@ -53,10 +53,9 @@ public final class StudyPage extends JPanel {
     // 끝나는 시각은 이보다 많이 어긋날 때만 고쳐 쓴다 (몇 초 차이로 숫자가 오락가락하지 않게)
     private static final int END_TOLERANCE_MINUTES = 3;
 
-    private final Runnable openLog;
     private final Headline headline = new Headline();
     private final JLabel detail = Theme.muted("");
-    private final JButton action = Theme.textButton("");
+    private final JButton logButton = Theme.textButton(OPEN_LOG);
     private final CardLayout cards = new CardLayout();
     private final JPanel detailRow = Theme.clear(new JPanel());
     private final Card card;
@@ -65,6 +64,7 @@ public final class StudyPage extends JPanel {
     private final ListBody list = new ListBody();
 
     // 과목 고르기
+    private final JButton toggleAllButton = new JButton(SELECT_ALL);
     private final List<JCheckBox> choices = new ArrayList<>();
     private Runnable choiceChanged;
 
@@ -79,21 +79,18 @@ public final class StudyPage extends JPanel {
     /** @param openLog '자세한 기록'을 누르면 할 일 */
     public StudyPage(Runnable openLog) {
         super(new BorderLayout(0, UIScale.scale(8)));
-        this.openLog = openLog;
         setOpaque(false);
         detail.setMinimumSize(new Dimension(0, 0));
 
-        action.addActionListener(e -> {
-            if (choosing()) {
-                toggleAll();
-            } else {
-                this.openLog.run();
-            }
-        });
-        // 제목은 한 줄을 다 쓰고, 버튼은 그 아랫줄의 글 바로 뒤에. 오른쪽은 앵무새 자리로 비워 둔다
+        toggleAllButton.setFont(Theme.semibold(Theme.SIZE_SMALL));
+        toggleAllButton.setMargin(new Insets(4, 12, 4, 12));
+        toggleAllButton.addActionListener(e -> toggleAll());
+        logButton.addActionListener(e -> openLog.run());
+        // 지난 선택 안내가 사라져도 전체 선택 버튼은 같은 자리에 둔다.
         detailRow.setLayout(new BoxLayout(detailRow, BoxLayout.X_AXIS));
+        detailRow.add(toggleAllButton);
         detailRow.add(detail);
-        detailRow.add(action);
+        detailRow.add(logButton);
         JPanel header = Theme.clear(new JPanel(new BorderLayout()));
         header.setBorder(BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(4), 0, 0));
         header.add(headline, BorderLayout.NORTH);
@@ -118,7 +115,7 @@ public final class StudyPage extends JPanel {
     /** 목록 대신 안내 한마디를 보여 준다. */
     public void showMessage(String message) {
         clearContent();
-        setHeader(TITLE_ITEMS, "", OPEN_LOG);
+        setHeader(TITLE_ITEMS, "");
         setMessage(message);
     }
 
@@ -136,17 +133,22 @@ public final class StudyPage extends JPanel {
         cards.show(cardHolder, CARD_MESSAGE);
     }
 
-    private void setHeader(String title, String text, String actionText) {
+    private void setHeader(String title, String text) {
         headline.showText(title);
-        setDetail(text, actionText);
+        setDetail(text);
     }
 
-    private void setDetail(String text, String actionText) {
+    private void setDetail(String text) {
+        boolean selecting = choosing();
+        toggleAllButton.setVisible(selecting);
+        logButton.setVisible(!selecting);
+        // 카드 위치는 유지하면서 제목과 버튼 사이에 여백을 둔다.
+        headline.setBorder(selecting ? BorderFactory.createEmptyBorder(0, 0, UIScale.scale(4), 0) : null);
+        detail.setBorder(selecting ? BorderFactory.createEmptyBorder(0, UIScale.scale(8), 0, 0) : null);
         detail.setText(text);
         detail.setVisible(!text.isEmpty());
-        action.setText(actionText);
         // 글이 없으면 버튼이 제목과 왼쪽을 맞춘다 (글자 버튼은 제 여백이 2 있다)
-        action.setMargin(new Insets(4, text.isEmpty() ? -2 : 8, 4, 8));
+        logButton.setMargin(new Insets(4, text.isEmpty() ? -2 : 8, 4, 8));
         // 글의 길이에 따라 앵무새가 비켜나거나 돌아온다
         Component perch = SwingUtilities.getAncestorOfClass(ParrotPerch.class, this);
         if (perch != null) {
@@ -161,8 +163,7 @@ public final class StudyPage extends JPanel {
 
     /** 카드 위에 놓인 글의 오른쪽 끝 (카드 왼쪽 끝부터) */
     public int textRight() {
-        int detailWidth = (detail.isVisible() ? detail.getPreferredSize().width : 0) + action.getPreferredSize().width;
-        return detailRow.getX() + Math.max(headline.getPreferredSize().width, detailWidth);
+        return detailRow.getX() + Math.max(headline.getPreferredSize().width, detailRow.getPreferredSize().width);
     }
 
     private void clearContent() {
@@ -191,13 +192,16 @@ public final class StudyPage extends JPanel {
             JCheckBox row = new ChoiceRow(title);
             row.setSelected(preselected.contains(title));
             any |= row.isSelected();
-            row.addItemListener(e -> onChoiceChanged());
+            row.addItemListener(e -> {
+                detail.setVisible(false);
+                onChoiceChanged();
+            });
             choices.add(row);
             list.add(row);
         }
-        setHeader(TITLE_CHOICE, any ? "지난번에 고른 과목이 선택되어 있습니다." : "", SELECT_ALL);
-        cards.show(cardHolder, CARD_LIST);
         choiceChanged = changed;
+        setHeader(TITLE_CHOICE, any ? "지난번에 고른 과목을 불러왔습니다." : "");
+        cards.show(cardHolder, CARD_LIST);
         onChoiceChanged();
         scrollToTop();
         if (!choices.isEmpty()) {
@@ -213,7 +217,7 @@ public final class StudyPage extends JPanel {
         if (!choosing()) {
             return;
         }
-        action.setText(selectedLectures().size() == choices.size() ? SELECT_NONE : SELECT_ALL);
+        toggleAllButton.setText(selectedLectures().size() == choices.size() ? SELECT_NONE : SELECT_ALL);
         choiceChanged.run();
     }
 
@@ -318,14 +322,14 @@ public final class StudyPage extends JPanel {
         if (remaining == 0) {
             // 마지막 영상을 끝내고 정리하는 동안: 곧 결과로 바뀐다. Chrome이 늦게 닫히면 몇 초 걸린다
             headline.showText("마무리하는 중");
-            setDetail("", OPEN_LOG);
+            setDetail("");
             return;
         }
         int minutes = progress.totalMinutesLeft();
         if (minutes == StudyItem.UNKNOWN) {
             // 시간을 모르면 개수가 주인공이다
             headline.showNumbers("영상 " + remaining + "개 남음");
-            setDetail("", OPEN_LOG);
+            setDetail("");
         } else {
             long now = System.currentTimeMillis() / 60_000;
             if (endMinute < 0 || Math.abs(now + minutes - endMinute) >= END_TOLERANCE_MINUTES) {
@@ -334,7 +338,7 @@ public final class StudyPage extends JPanel {
             // 자정을 넘기면 "내일"이 빠지도록 글은 그때그때 만든다
             headline.showNumbers(StudyProgress.roughDuration(minutes) + " 남음");
             setDetail("영상 " + remaining + "개 · "
-                    + StudyProgress.roughEnd(LocalTime.now(), (int) Math.max(0, endMinute - now)), OPEN_LOG);
+                    + StudyProgress.roughEnd(LocalTime.now(), (int) Math.max(0, endMinute - now)));
         }
     }
 
@@ -356,7 +360,7 @@ public final class StudyPage extends JPanel {
                 text = cause;
             }
         }
-        setHeader(result.headline(), text, OPEN_LOG);
+        setHeader(result.headline(), text);
     }
 
     /** 이번 실행의 목록. 아직 없으면 null */
