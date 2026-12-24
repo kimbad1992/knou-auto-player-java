@@ -40,9 +40,11 @@ final class CheckIcon implements Icon {
             float size = UIScale.scale((float) SIZE);
 
             if (c.isFocusOwner() && c.isEnabled()) {
+                // 안을 채우지 않는다: 고르지 않은 빈 동그라미가 고른 것처럼 보이지 않게
                 float margin = UIScale.scale((float) FOCUS_MARGIN);
                 g2.setColor(Theme.focusRing());
-                g2.fill(new Ellipse2D.Float(x - margin, y - margin, size + margin * 2, size + margin * 2));
+                g2.setStroke(new BasicStroke(margin));
+                g2.draw(new Ellipse2D.Float(x - margin / 2, y - margin / 2, size + margin, size + margin));
             }
 
             if (!model.isSelected()) {

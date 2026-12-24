@@ -20,10 +20,10 @@ public class ColorLogger {
         /**
          * 영상 시청 진행률
          *
-         * @param timeLeft 이 영상을 넘어갈 때까지 더 재생할 시간
-         * @param percent  넘어가는 기준까지 얼마나 봤는지. 100이면 다음 영상으로 넘어간다
+         * @param secondsLeft 이 영상을 넘어갈 때까지 더 재생할 시간(초)
+         * @param percent     넘어가는 기준까지 얼마나 봤는지. 100이면 다음 영상으로 넘어간다
          */
-        void onProgress(String title, String timeLeft, double percent);
+        void onProgress(String title, long secondsLeft, double percent);
     }
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -45,7 +45,7 @@ public class ColorLogger {
         if (base == null) {
             base = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
         }
-        logTextPane.setFont(base.deriveFont(Font.PLAIN, 12.5f));
+        logTextPane.setFont(base.deriveFont(Font.PLAIN, 13f));
 
         // 캐럿이 스크롤을 끌고 다니지 않도록 하고, 자동 스크롤은 직접 처리
         if (logTextPane.getCaret() instanceof DefaultCaret caret) {
@@ -101,10 +101,10 @@ public class ColorLogger {
     }
 
     /** 영상 시청 진행률을 상태 줄로 보낸다. (로그에는 남지 않음) */
-    public void progress(String title, String timeLeft, double percent) {
+    public void progress(String title, long secondsLeft, double percent) {
         StatusListener listener = statusListener;
         if (listener != null) {
-            SwingUtilities.invokeLater(() -> listener.onProgress(title, timeLeft, percent));
+            SwingUtilities.invokeLater(() -> listener.onProgress(title, secondsLeft, percent));
         }
     }
 

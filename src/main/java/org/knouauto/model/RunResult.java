@@ -9,8 +9,17 @@ import java.util.List;
  * @param headline 결과 한 문장
  * @param detail   본 개수와 걸린 시간. 본 것이 없으면 빈 문자열
  * @param kind     사용자가 확인해야 하는 결과인지, 모두 본 결과인지
+ * @param cause    영상을 보기 전에 끝난 까닭. 따로 알려 줄 것이 없으면 빈 문자열
  */
-public record RunResult(String headline, String detail, Kind kind) {
+public record RunResult(String headline, String detail, Kind kind, String cause) {
+
+    private RunResult(String headline, String detail, Kind kind) {
+        this(headline, detail, kind, "");
+    }
+
+    public RunResult withCause(String text) {
+        return new RunResult(headline, detail, kind, text);
+    }
 
     public enum Kind {
         /** 고른 과목의 영상을 빠짐없이 봤다 */

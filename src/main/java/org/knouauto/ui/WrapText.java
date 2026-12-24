@@ -22,7 +22,7 @@ public class WrapText extends JTextArea {
         setWrapStyleWord(true);
         setBorder(null);
         setMargin(new Insets(0, 0, 0, 0));
-        setFont(Theme.font(12.5f));
+        setFont(Theme.font(Theme.SIZE_SMALL));
         setForeground(color);
     }
 

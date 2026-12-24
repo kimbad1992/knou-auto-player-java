@@ -26,7 +26,7 @@ import java.util.Map;
  * 밝은 회색 단색 바탕 위에 바탕이 살짝 비치는 흰 카드를 놓는다. 조작부에는 색을 쓰지 않는다:
  * 누를 버튼·켜진 스위치·입력 중인 칸은 검정, 나머지는 밑이 비치는 회색이다.
  * 떠 있는 판({@link GlassPanel})만 밝은 가장자리와 그림자를 갖는다.
- * 색은 진행 막대에만 쓰고, 앵무새의 부리와 눈에서 가져왔다.
+ * 색은 지금 재생 중인 것(진행 막대, 목록의 재생 표시)에만 쓰고, 앵무새에서 가져왔다.
  */
 public final class Theme {
 
@@ -62,16 +62,21 @@ public final class Theme {
     // 오류 안내
     public static final Color BAD = new Color(0xD1242F);
 
-    // 진행 막대: 아이콘의 부리(빨강)에서 눈 테두리(호박색)까지
-    public static final Color[] RUN = {new Color(0xD83A42), new Color(0xF0683A), new Color(0xF2A33C)};
-    public static final float[] RUN_STOPS = {0f, 0.55f, 1f};
+    /** 지금 재생 중인 것: 앵무새 부리(빨강)와 눈 테두리(호박색)의 사이. 오류의 빨강과 헷갈리지 않게 부리색을 그대로 쓰지 않는다 */
+    public static final Color RUN = new Color(0xE8622C);
+
+    // 글자 크기는 넷만 쓴다. 더 나눌 때는 굵기와 색으로
+    /** 화면마다 하나 두는, 가장 먼저 볼 글 */
+    public static final float SIZE_HEADLINE = 22f;
+    /** 앱 이름과 창 제목 */
+    public static final float SIZE_TITLE = 17f;
+    public static final float SIZE_BODY = 14f;
+    public static final float SIZE_SMALL = 13f;
 
     // 모서리 (지름이 아니라 반지름)
     public static final int RADIUS_FIELD = 9;
     public static final int RADIUS_CARD = 14;
     public static final int RADIUS_GLASS = 28;
-
-    private static final float BASE_SIZE = 14f;
 
     private static Font regular;
     private static Font semibold;
@@ -102,10 +107,10 @@ public final class Theme {
         if (regular == null) {
             return;
         }
-        UIManager.put("defaultFont", regular.deriveFont(BASE_SIZE));
+        UIManager.put("defaultFont", regular.deriveFont(SIZE_BODY));
         if (semibold != null) {
-            UIManager.put("semibold.font", semibold.deriveFont(BASE_SIZE));
-            UIManager.put("h4.font", semibold.deriveFont(BASE_SIZE));
+            UIManager.put("semibold.font", semibold.deriveFont(SIZE_BODY));
+            UIManager.put("h4.font", semibold.deriveFont(SIZE_BODY));
         }
     }
 
@@ -148,7 +153,7 @@ public final class Theme {
         UIManager.put("Button.default.focusedBackground", ACT_HOVER);
         UIManager.put("Button.default.boldText", false);
         if (semibold != null) {
-            UIManager.put("Button.font", semibold.deriveFont(BASE_SIZE));
+            UIManager.put("Button.font", semibold.deriveFont(SIZE_BODY));
         }
         UIManager.put("Button.toolbar.hoverBackground", FILL);
         UIManager.put("Button.toolbar.pressedBackground", FILL_STRONG);
@@ -220,7 +225,7 @@ public final class Theme {
         return fallback != null ? fallback : new Font(Font.SANS_SERIF, Font.PLAIN, 13);
     }
 
-    /** 창마다 하나 두는 큰 제목 */
+    /** 제목 */
     public static JLabel title(String text, float size) {
         JLabel label = new JLabel(text);
         label.setFont(semibold(size));
@@ -231,15 +236,26 @@ public final class Theme {
     /** 카드 위에 두는 작은 제목 */
     public static JLabel heading(String text) {
         JLabel label = new JLabel(text);
-        label.setFont(semibold(13f));
+        label.setFont(semibold(SIZE_SMALL));
         label.setForeground(INK_2);
         return label;
+    }
+
+    /** 바탕 없이 글자만 있는 버튼: 가장 덜 중요한 일에 쓴다 */
+    public static JButton textButton(String text) {
+        JButton button = new JButton(text);
+        button.putClientProperty("JButton.buttonType", "toolBarButton");
+        button.putClientProperty("JComponent.minimumWidth", 0);
+        button.setMargin(new Insets(4, 8, 4, 8));
+        button.setFont(font(SIZE_SMALL));
+        button.setForeground(MUTED);
+        return button;
     }
 
     /** 보조 설명 */
     public static JLabel muted(String text) {
         JLabel label = new JLabel(text);
-        label.setFont(font(12.5f));
+        label.setFont(font(SIZE_SMALL));
         label.setForeground(MUTED);
         return label;
     }

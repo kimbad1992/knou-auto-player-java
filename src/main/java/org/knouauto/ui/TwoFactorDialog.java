@@ -153,7 +153,7 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
         int width = UIScale.scale(CONTENT_WIDTH);
 
-        JLabel title = Theme.title("추가 인증", 20f);
+        JLabel title = Theme.title("추가 인증", Theme.SIZE_TITLE);
         String account = userId == null || userId.isBlank() ? "" : userId.strip() + " 계정으로 ";
         WrapText intro = new WrapText(account + "로그인하려면 본인 확인이 필요합니다.\n"
                 + "한 번 인증하면 이 프로그램에서는 6개월 동안 다시 묻지 않습니다.", width, Theme.MUTED);
@@ -170,10 +170,9 @@ public final class TwoFactorDialog implements TwoFactorPrompt {
 
         codeField = new JTextField();
         Theme.styleField(codeField);
-        codeField.setFont(Theme.font(15f));
         codeField.putClientProperty("JTextField.placeholderText", "받은 번호 입력");
         timerLabel = new JLabel();
-        timerLabel.setFont(Theme.semibold(12.5f));
+        timerLabel.setFont(Theme.semibold(Theme.SIZE_SMALL));
         timerLabel.setBorder(BorderFactory.createEmptyBorder(0, UIScale.scale(6), 0, UIScale.scale(10)));
         timerLabel.setVisible(false);
         codeField.putClientProperty("JTextField.trailingComponent", timerLabel);

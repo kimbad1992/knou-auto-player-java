@@ -9,9 +9,9 @@ import org.knouauto.login.LoginFailedException;
 import org.knouauto.model.Exam;
 import org.knouauto.model.Lecture;
 import org.knouauto.model.RunResult;
+import org.knouauto.model.StudyItem;
 import org.knouauto.model.Video;
 import org.knouauto.settings.BrowserProfile;
-import org.knouauto.ui.LectureSelectionDialog;
 import org.knouauto.ui.TwoFactorDialog;
 import org.openqa.selenium.*;
 import org.openqa.selenium.support.ui.ExpectedConditions;
@@ -24,10 +24,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -66,6 +68,7 @@ public class AutoPlayer {
     private Runnable loginSuccessCallback;
     private Consumer<LoginFailedException.Reason> loginFailureCallback;
     private Consumer<List<String>> lectureSelectionCallback;
+    private StudyListener studyListener;
 
     private final ColorLogger log;
 
@@ -76,6 +79,9 @@ public class AutoPlayer {
     // 과목 id -> 마지막으로 펼치기를 누른 시각. 펼치는 중에 다시 누르면 접히므로 기록해 둔다
     private final Map<String, Long> expandClickedAt = new HashMap<>();
 
+    // 이번 실행에서 볼 영상 -> 화면에 보낸 목록에서의 자리
+    private final Map<Video, Integer> itemIndex = new IdentityHashMap<>();
+
     // 이번 실행 요약용
     private int watchedThisRun = 0;
     private int failedThisRun = 0;
@@ -84,6 +90,7 @@ public class AutoPlayer {
     private boolean limitHit = false;
     private String stopReason;   // null이면 정상 종료
     private boolean stoppedByProblem = false;
+    private String stopCause = "";   // 화면에 보여 줄 까닭
     private boolean reachedEnd = false;   // 고른 과목의 목록을 끝까지 다뤘다
     private long runStartedAt;
 
@@ -108,14 +115,19 @@ public class AutoPlayer {
         this.loginFailureCallback = loginFailureCallback;
     }
 
-    // 과목 선택 팝업에서 OK로 확정한 과목 제목 목록을 전달
+    // 과목 고르기와 볼 영상 목록을 보여 줄 화면
+    public void setStudyListener(StudyListener studyListener) {
+        this.studyListener = studyListener;
+    }
+
+    // 과목 고르기에서 확정한 과목 제목 목록을 전달
     public void setLectureSelectionCallback(Consumer<List<String>> lectureSelectionCallback) {
         this.lectureSelectionCallback = lectureSelectionCallback;
     }
 
     /**
-     * @param skipLecturePopup 저장된 과목 선택이 있으면 팝업 없이 바로 시작
-     * @param savedLectures    이전에 선택한 과목 제목 목록 (팝업 기본 체크 상태)
+     * @param skipLecturePopup 저장된 과목 선택이 있으면 묻지 않고 바로 시작
+     * @param savedLectures    이전에 선택한 과목 제목 목록 (처음부터 골라 둘 과목)
      */
     public void start(String userId, String userPassword, boolean enableHeadless, boolean muteAudio, boolean overLimit,
                       boolean skipLecturePopup, List<String> savedLectures) {
@@ -130,6 +142,8 @@ public class AutoPlayer {
                     limitHit = false;
                     stopReason = null;
                     stoppedByProblem = false;
+                    stopCause = "";
+                    itemIndex.clear();
                     reachedEnd = false;
                     expandClickedAt.clear();
                     runStartedAt = System.currentTimeMillis();
@@ -153,6 +167,9 @@ public class AutoPlayer {
                     } else {
                         log.error(e.getMessage());
                         endByProblem("로그인하지 못해 종료했습니다");
+                        // 화면에는 앞머리와 주소를 뺀 까닭만 보여 준다 (기록에는 그대로 남아 있다)
+                        stopCause = e.getMessage().replaceFirst("^로그인 실패: ", "")
+                                .replaceFirst("\\s*\\(현재 주소: .*\\)$", "");
                     }
                     if (loginFailureCallback != null) {
                         SwingUtilities.invokeLater(() -> loginFailureCallback.accept(reason));
@@ -161,6 +178,7 @@ public class AutoPlayer {
                     String alertText = e.getAlertText();
                     log.error("사이트 알림: " + (alertText == null ? e.getMessage() : alertText));
                     endByProblem("오류로 종료했습니다");
+                    stopCause = alertText == null ? "" : "사이트 알림: " + alertText;
                 } catch (Exception e) {
                     if (isCancelled()) {
                         stopReason = "중지했습니다";
@@ -304,7 +322,7 @@ public class AutoPlayer {
             // 강의 목록을 가져오기
             List<WebElement> lectures = wait.until(ExpectedConditions.presenceOfAllElementsLocatedBy(By.cssSelector(LectureSelector.ROOT.get())));
 
-            // 수강할 과목 결정: 저장된 선택으로 바로 시작하거나 팝업에서 선택받기
+            // 수강할 과목 결정: 저장된 선택으로 바로 시작하거나 화면에서 고르게 한다
             List<String> selectedLectures = resolveLectureSelection(lectures);
 
             for (WebElement lectureElement : lectures) {
@@ -403,7 +421,7 @@ public class AutoPlayer {
         return lectureList;
     }
 
-    // 팝업 생략 옵션이 켜져 있고 저장된 선택이 현재 과목 목록과 하나라도 맞으면 팝업 없이 진행
+    // 바로 시작 옵션이 켜져 있고 저장된 선택이 현재 과목 목록과 하나라도 맞으면 묻지 않고 진행
     private List<String> resolveLectureSelection(List<WebElement> lectures) throws Exception {
         List<String> lectureTitles = new ArrayList<>();
         for (WebElement lectureElement : lectures) {
@@ -424,7 +442,7 @@ public class AutoPlayer {
             log.warn("저장된 과목이 목록에 없어 다시 선택합니다.");
         }
 
-        List<String> selected = showLectureSelectionPopup(lectureTitles, savedLectures);
+        List<String> selected = askLectures(lectureTitles, savedLectures);
         if (selected != null) {
             if (lectureSelectionCallback != null) {
                 List<String> confirmed = List.copyOf(selected);
@@ -446,6 +464,7 @@ public class AutoPlayer {
 
     private void loadAndPlayLectures() {
         List<Lecture> lectures = loadLectures();
+        showItems(lectures);
 
         lectureLoop:
         for (Lecture lecture : lectures) {
@@ -468,6 +487,7 @@ public class AutoPlayer {
                     log.info("· " + label + " · 이미 " + video.getStudiedMinutes() + "분 / " + video.getLengthMinutes()
                             + "분 학습했지만 수강완료가 아니라 건너뜁니다. (기준이 " + VIDEO_ELAPSE_PERCENT + "%보다 높은 과목으로 보임)");
                     skippedThisRun++;
+                    mark(video, StudyItem.State.SKIPPED, VIDEO_ELAPSE_PERCENT + "% 넘게 봤지만 수강완료가 아닙니다.");
                     continue;
                 }
 
@@ -482,6 +502,7 @@ public class AutoPlayer {
 
                     log.status("재생 준비 중 · " + label);
                     log.info("▶ " + label);
+                    mark(video, StudyItem.State.PLAYING, null);
 
                     // 메인 창으로 포커스 전환
                     switchToMainWindow();
@@ -501,6 +522,7 @@ public class AutoPlayer {
                     if (alertMsg.contains("초과")) {
                         // 일일 수강 한도 초과
                         limitHit = true;
+                        markRestLimited(lecture, video);
                         if (doOverLimit) {
                             log.warn("일일 수강 한도에 도달해 다음 과목으로 넘어갑니다.");
                             break videoLoop;
@@ -523,6 +545,7 @@ public class AutoPlayer {
                         }
                         log.error("× " + label + " · 열지 못했습니다: " + ex.getMessage());
                         failedThisRun++;
+                        mark(video, StudyItem.State.FAILED, "영상을 열지 못했습니다.");
                         continue;
                     }
                 } catch (InterruptedException e) {
@@ -533,12 +556,15 @@ public class AutoPlayer {
                     }
                     log.error("× " + label + " · 열지 못했습니다: " + e.getMessage());
                     failedThisRun++;
+                    mark(video, StudyItem.State.FAILED, "영상을 열지 못했습니다.");
                     continue;
                 }
 
                 try {
-                    if (playAllPlayers(video, title, label, playerFrames) == 0) {
+                    String failure = playAllPlayers(video, title, label, playerFrames);
+                    if (failure != null) {
                         failedThisRun++;
+                        mark(video, StudyItem.State.FAILED, failure);
                         closeFailedPopup();
                         continue;
                     }
@@ -550,6 +576,8 @@ public class AutoPlayer {
                         done += " (학습 종료는 확인하지 못했습니다)";
                     }
                     log.success(done);
+                    mark(video, ended ? StudyItem.State.DONE : StudyItem.State.UNCONFIRMED,
+                            ended ? null : "학습 종료를 확인하지 못했습니다.");
                 } catch (InterruptedException e) {
                     return;
                 }
@@ -618,9 +646,9 @@ public class AutoPlayer {
      * 플레이어를 차례로 재생하며 기준 진행률까지 지켜본다.
      * 플레이어가 여러 개일 때 재생 버튼이 끝내 안 보이는 것(숨은 프레임 등)은 건너뛴다.
      *
-     * @return 기준 진행률까지 본 플레이어 수. 0이면 이 영상은 실패
+     * @return 실패 사유. 플레이어를 하나라도 기준까지 봤으면 null
      */
-    private int playAllPlayers(Video video, String title, String label, List<WebElement> playerFrames)
+    private String playAllPlayers(Video video, String title, String label, List<WebElement> playerFrames)
             throws InterruptedException {
         int count = playerFrames.size();
         int watched = 0;
@@ -641,8 +669,7 @@ public class AutoPlayer {
                     log.warn("    " + player + " · 재생 버튼이 없어 건너뜁니다.");
                     continue;
                 }
-                log.error("× " + label + " · 재생 버튼을 찾지 못했습니다.");
-                return 0;
+                return failed(label, "재생 버튼을 찾지 못했습니다.");
             }
 
             if (!exerciseDone) {
@@ -653,16 +680,14 @@ public class AutoPlayer {
                     switchToPopupWindow();
                     wait.until(ExpectedConditions.frameToBeAvailableAndSwitchToIt(frame));
                 } catch (TimeoutException e) {
-                    log.error("× " + label + " · 연습 문제 뒤 영상 화면으로 돌아가지 못했습니다.");
-                    return 0;
+                    return failed(label, "연습 문제 뒤 영상 화면으로 돌아가지 못했습니다.");
                 }
             }
 
             String playerTitle = player == null ? title : title + " (" + player + ")";
             String failure = watchingVideo(playerTitle, frame, alreadySeconds);
             if (failure != null) {
-                log.error("× " + label + (player == null ? "" : " · " + player) + " · " + failure);
-                return 0;
+                return failed(label + (player == null ? "" : " · " + player), failure);
             }
             watched++;
 
@@ -671,10 +696,12 @@ public class AutoPlayer {
             }
         }
 
-        if (watched == 0) {
-            log.error("× " + label + " · 재생할 수 있는 플레이어가 없습니다.");
-        }
-        return watched;
+        return watched > 0 ? null : failed(label, "재생할 수 있는 플레이어가 없습니다.");
+    }
+
+    private String failed(String label, String reason) {
+        log.error("× " + label + " · " + reason);
+        return reason;
     }
 
     // 플레이어 프레임으로 들어가 재생을 시작한다 (이어서 보기가 뜨면 이어서). 재생 버튼이 안 보이면 false
@@ -838,7 +865,7 @@ public class AutoPlayer {
                 // 영상 길이가 아니라 다음 영상으로 넘어가는 기준까지를 센다 (막대가 다 차면 넘어간다)
                 long leftMillis = Math.max(0, targetMillis - studiedMillis);
                 double percent = studiedMillis * 100.0 / targetMillis;
-                log.progress(title, formatClock((leftMillis + 999) / 1000), percent);
+                log.progress(title, (leftMillis + 999) / 1000, percent);
                 if (studiedMillis >= targetMillis) {
                     // 학습 종료(endVideo)까지는 재생 중으로 둔다
                     return null;
@@ -919,16 +946,6 @@ public class AutoPlayer {
         return false;
     }
 
-    // 초 → 12:34 또는 1:02:03
-    private static String formatClock(long totalSeconds) {
-        long hours = totalSeconds / 3600;
-        long minutes = (totalSeconds % 3600) / 60;
-        long seconds = totalSeconds % 60;
-        return hours > 0
-                ? String.format("%d:%02d:%02d", hours, minutes, seconds)
-                : String.format("%02d:%02d", minutes, seconds);
-    }
-
     // 현재 플레이어 프레임 안 요소의 글자 (재생 시간 등). 아직 없으면 빈 문자열
     private String playerText(PlayerSelector selector) {
         try {
@@ -988,6 +1005,7 @@ public class AutoPlayer {
             result = RunResult.finished(counts, duration);
         }
 
+        result = result.withCause(stopCause);
         if (result.problem()) {
             log.error(result.logLine());
         } else if (result.complete()) {
@@ -1233,19 +1251,57 @@ public class AutoPlayer {
     }
 
     /**
-     * 과목 선택 창. 저장된 선택(defaultSelected)에 있는 과목은 기본 체크 상태로 띄운다.
+     * 화면에서 과목을 고르게 하고 답을 기다린다. 저장된 선택(defaultSelected)에 있는 과목은 골라 둔 상태로 보여 준다.
      *
      * @return 시작으로 확정한 과목 제목 목록, 취소하면 null
      */
-    private List<String> showLectureSelectionPopup(List<String> lectureTitles, List<String> defaultSelected) throws Exception {
-        // Swing UI는 반드시 EDT에서: invokeAndWait + FutureTask로 결과 회수
-        java.util.concurrent.FutureTask<List<String>> task = new java.util.concurrent.FutureTask<>(
-                () -> LectureSelectionDialog.choose(findMainWindow(), lectureTitles, defaultSelected));
-        SwingUtilities.invokeAndWait(task);
-        return task.get();
+    private List<String> askLectures(List<String> lectureTitles, List<String> defaultSelected) throws Exception {
+        CompletableFuture<List<String>> answer = new CompletableFuture<>();
+        SwingUtilities.invokeLater(() -> studyListener.onChooseLectures(lectureTitles, defaultSelected, answer));
+        return answer.get();
     }
 
-    // 과목 선택·추가 인증 창의 부모로 쓸 메인 창 (없으면 null)
+    // 볼 영상을 차례대로 화면에 보낸다
+    private void showItems(List<Lecture> lectures) {
+        List<StudyItem> items = new ArrayList<>();
+        for (Lecture lecture : lectures) {
+            for (Video video : lecture.getVideos()) {
+                if (!video.isWaiting() && !video.isWatched()) {
+                    itemIndex.put(video, items.size());
+                    items.add(new StudyItem(lecture.getTitle().trim(), video.getTitle(), minutesToGoal(video)));
+                }
+            }
+        }
+        if (!items.isEmpty()) {
+            SwingUtilities.invokeLater(() -> studyListener.onStudyItems(items));
+        }
+    }
+
+    // 목록의 학습 시간으로 어림한, 기준까지 남은 시간(분). watchingVideo가 세는 방식과 같다
+    static int minutesToGoal(Video video) {
+        if (!video.hasProgress()) {
+            return StudyItem.UNKNOWN;
+        }
+        double goal = video.getLengthMinutes() * VIDEO_ELAPSE_PERCENT / 100.0 + PROGRESS_MARGIN_SEC / 60.0;
+        return (int) Math.max(1, Math.ceil(goal - video.getStudiedMinutes()));
+    }
+
+    private void mark(Video video, StudyItem.State state, String note) {
+        int index = itemIndex.get(video);
+        SwingUtilities.invokeLater(() -> studyListener.onStudyItem(index, state, note));
+    }
+
+    // 한도에 도달한 과목의 남은 영상은 이번에 보지 않는다
+    private void markRestLimited(Lecture lecture, Video from) {
+        List<Video> videos = lecture.getVideos();
+        for (Video video : videos.subList(videos.indexOf(from), videos.size())) {
+            if (itemIndex.containsKey(video)) {
+                mark(video, StudyItem.State.LIMITED, null);
+            }
+        }
+    }
+
+    // 추가 인증 창의 부모로 쓸 메인 창 (없으면 null)
     private static Window findMainWindow() {
         for (Frame frame : Frame.getFrames()) {
             if (frame.isVisible()) {

@@ -4,6 +4,7 @@ import org.knouauto.GUI;
 import org.knouauto.settings.MemoryPreferencesFactory;
 
 import javax.swing.AbstractButton;
+import javax.swing.JLabel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import java.awt.GraphicsEnvironment;
@@ -62,6 +63,11 @@ final class UiTestSupport {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    /** 수강 화면의 큰 제목과 그 아래 한 줄 */
+    static String studyText(GUI gui, String label) throws Exception {
+        return ((JLabel) field(field(gui, "studyPage"), label)).getText();
     }
 
     static JTextField text(Object target, String name) throws Exception {

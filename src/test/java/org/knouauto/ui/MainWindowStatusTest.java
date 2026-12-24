@@ -14,6 +14,7 @@ import org.openqa.selenium.WebElement;
 
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -30,6 +31,7 @@ import static org.knouauto.ui.UiTestSupport.field;
 import static org.knouauto.ui.UiTestSupport.invoke;
 import static org.knouauto.ui.UiTestSupport.onEdt;
 import static org.knouauto.ui.UiTestSupport.setField;
+import static org.knouauto.ui.UiTestSupport.studyText;
 import static org.knouauto.ui.UiTestSupport.text;
 
 /** 메인 창이 지금 상태를 사실대로 알려 주는지. (창은 띄우지 않고, 학교 사이트에도 접속하지 않는다) */
@@ -63,18 +65,22 @@ class MainWindowStatusTest {
     // ---------------------------------------------------------------- 1·2. 끝난 결과
 
     @Test
-    void failureStaysOnDockAfterRun() throws Exception {
+    void failureStaysAfterRun() throws Exception {
         finishRun(4, 1);
-        assertEquals("영상 1개를 보지 못했습니다", label("statusLabel"));
-        assertTrue(label("detailLabel").startsWith("5개 중 4개 시청"), label("detailLabel"));
+        assertEquals("영상 1개를 보지 못했습니다", studyText(gui, "headline"));
+        assertEquals("5개 중 4개 시청 · 1시간 52분", studyText(gui, "detail"));
+        // 설정 화면을 보고 있어도 끝난 것을 알 수 있다
+        assertTrue(label("statusLabel").endsWith("에 끝남"), label("statusLabel"));
+        assertEquals("영상 1개를 보지 못했습니다", label("detailLabel"));
         assertFalse(logText().contains("모두 시청"), logText());
     }
 
     @Test
-    void completionStaysOnDockAfterRun() throws Exception {
+    void completionStaysAfterRun() throws Exception {
         finishRun(4, 0);
-        assertEquals("영상을 모두 시청했습니다", label("statusLabel"));
-        assertTrue(label("detailLabel").startsWith("4개 시청"), label("detailLabel"));
+        assertEquals("영상을 모두 시청했습니다", studyText(gui, "headline"));
+        assertEquals("4개 시청 · 1시간 52분", studyText(gui, "detail"));
+        assertEquals("영상을 모두 시청했습니다", label("detailLabel"));
     }
 
     @Test
@@ -86,17 +92,28 @@ class MainWindowStatusTest {
         onEdt(() -> text(gui, "passwordField").setText(""));
         assertEquals("아이디와 비밀번호를 입력해 주세요", label("detailLabel"));
         onEdt(() -> text(gui, "passwordField").setText("mock-pass-1!"));
-        assertEquals("영상 1개를 보지 못했습니다", label("statusLabel"));
+        assertEquals("영상 1개를 보지 못했습니다", label("detailLabel"));
     }
 
     @Test
-    void failedLoginPointsToLogOnlyOnDock() throws Exception {
+    void failedLoginShowsCauseOnPage() throws Exception {
         AutoPlayer autoPlayer = (AutoPlayer) field(gui, "autoPlayer");
         invoke(autoPlayer, "endByProblem", String.class, "로그인하지 못해 종료했습니다");
+        setField(autoPlayer, "stopCause", "로그인 응답이 없습니다. 잠시 후 다시 시도해 주세요.");
         finishRun(0, 0);
-        assertEquals("로그인하지 못해 종료했습니다", label("statusLabel"));
-        assertEquals("기록에서 까닭을 확인해 주세요", label("detailLabel"));
-        assertFalse(logText().contains("기록에서"), logText());
+        assertEquals("로그인하지 못해 종료했습니다", studyText(gui, "headline"));
+        assertEquals("로그인하지 못해 종료했습니다", label("detailLabel"));
+        assertEquals("로그인 응답이 없습니다. 잠시 후 다시 시도해 주세요.", message());
+
+        // 알려 줄 까닭이 따로 없으면 어디서 볼지 알린다
+        setField(autoPlayer, "stopCause", "");
+        finishRun(0, 0);
+        assertEquals("자세한 기록에서 까닭을 확인해 주세요.", message());
+    }
+
+    private String message() throws Exception {
+        JPanel holder = (JPanel) field(field(gui, "studyPage"), "messageHolder");
+        return ((WrapText) holder.getComponent(0)).getText();
     }
 
     @Test
@@ -109,7 +126,7 @@ class MainWindowStatusTest {
 
         // 고치기 시작하면 지난 실패가 다시 나오지 않는다
         onEdt(() -> text(gui, "passwordField").setText("mock-pass-2!"));
-        assertEquals("대기 중", label("statusLabel"));
+        assertEquals("tester01", label("statusLabel"));
     }
 
     // ---------------------------------------------------------------- 3. 진행 막대
@@ -130,7 +147,10 @@ class MainWindowStatusTest {
 
         onEdt(() -> {
         });
-        assertEquals("100%", label("percentLabel"));
+        assertEquals(100, ((RunBar) field(gui, "progressBar")).getValue());
+        assertEquals("1강", label("statusLabel"));
+        assertEquals("과목", label("detailLabel"));
+        assertEquals("00:00 남음", label("timeLabel"));
         setField(autoPlayer, "isPlayingVideo", false);
     }
 
@@ -222,11 +242,25 @@ class MainWindowStatusTest {
     void onlySelectedLectureShowsCheckMark() {
         assertTrue(hasCheckMark(true), "고른 과목");
         assertFalse(hasCheckMark(false), "고르지 않은 과목");
+        // 키보드 초점이 있어도 가운데는 비어 있다
+        assertEquals(Color.GREEN.getRGB(), paintCheck(false, true).getRGB(44, 44), "초점이 있는 빈 동그라미");
     }
 
     // 체크 표시가 꺾이는 자리에 흰 선이 있는지 본다
     private static boolean hasCheckMark(boolean selected) {
-        JCheckBox box = new JCheckBox();
+        BufferedImage image = paintCheck(selected, false);
+        return image.getRGB(Math.round(image.getWidth() * 0.44f), Math.round(image.getHeight() * 0.66f))
+                == Color.WHITE.getRGB();
+    }
+
+    // 초록 바탕에 4배로 그린다
+    private static BufferedImage paintCheck(boolean selected, boolean focused) {
+        JCheckBox box = new JCheckBox() {
+            @Override
+            public boolean isFocusOwner() {
+                return focused;
+            }
+        };
         box.setSelected(selected);
         CheckIcon icon = new CheckIcon();
         int scale = 4;
@@ -238,8 +272,7 @@ class MainWindowStatusTest {
         g.scale(scale, scale);
         icon.paintIcon(box, g, 0, 0);
         g.dispose();
-        return image.getRGB(Math.round(image.getWidth() * 0.44f), Math.round(image.getHeight() * 0.66f))
-                == Color.WHITE.getRGB();
+        return image;
     }
 
     // ---------------------------------------------------------------- 도우미
