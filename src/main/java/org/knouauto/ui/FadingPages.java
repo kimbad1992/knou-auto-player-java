@@ -1,5 +1,7 @@
 package org.knouauto.ui;
 
+import com.formdev.flatlaf.util.Animator;
+
 import javax.swing.JPanel;
 import javax.swing.Timer;
 import java.awt.CardLayout;
@@ -16,6 +18,7 @@ public class FadingPages extends JPanel {
 
     private String current;
     private long fadeStart;
+    private float opacity = 1f;
     private final Timer fadeTimer = new Timer(16, e -> repaint());
 
     public FadingPages() {
@@ -31,7 +34,7 @@ public class FadingPages extends JPanel {
         boolean first = current == null;
         current = name;
         ((CardLayout) getLayout()).show(this, name);
-        if (!first && isShowing()) {
+        if (!first && isShowing() && Animator.useAnimation()) {
             fadeStart = System.nanoTime();
             fadeTimer.start();
         }
@@ -40,7 +43,13 @@ public class FadingPages extends JPanel {
     @Override
     public void removeNotify() {
         fadeTimer.stop();
+        opacity = 1f;
         super.removeNotify();
+    }
+
+    /** 이 프레임에서 카드와 함께 그릴 장식의 불투명도 */
+    float opacity() {
+        return opacity;
     }
 
     @Override
@@ -52,10 +61,12 @@ public class FadingPages extends JPanel {
         float t = (System.nanoTime() - fadeStart) / (FADE_MILLIS * 1_000_000f);
         if (t >= 1f) {
             fadeTimer.stop();
+            opacity = 1f;
             return;
         }
         Color background = Theme.BACKGROUND;
         float veil = (1f - t) * (1f - t);
+        opacity = 1f - veil;
         g.setColor(new Color(background.getRed(), background.getGreen(), background.getBlue(), Math.round(255 * veil)));
         g.fillRect(0, 0, getWidth(), getHeight());
     }

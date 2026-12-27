@@ -57,7 +57,7 @@ class FullRunTest extends FullRunSupport {
             button("startButton").doClick(0);
             assertEquals("시작하는 중", ((JLabel) field(gui, "statusLabel")).getText());
         });
-        assertEquals("볼 영상", studyText(gui, "headline"));
+        assertEquals("강의 목록", studyText(gui, "headline"));
         await("다시 보기", () -> !running());
         assertEquals("영상을 모두 시청했습니다", studyText(gui, "headline"), logText());
         assertEquals(List.of(State.DONE), states());

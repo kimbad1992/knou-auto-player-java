@@ -37,10 +37,17 @@ class ChooseLecturesTest extends FullRunSupport {
         assertFalse(button("startButton").isEnabled(), "고르기 전에는 시작할 수 없다");
 
         onEdt(() -> {
-            ((JButton) field(page, "action")).doClick(0);
+            JButton toggleAll = (JButton) field(page, "toggleAllButton");
+            assertEquals("전체 선택", toggleAll.getText());
+            toggleAll.doClick(0);
             assertEquals("2개 중 2개 선택", label("statusLabel"));
-            assertEquals("전체 해제", ((JButton) field(page, "action")).getText());
+            assertEquals("전체 해제", toggleAll.getText());
+            toggleAll.doClick(0);
+            assertEquals("2개 중 0개 선택", label("statusLabel"));
+            assertFalse(button("startButton").isEnabled());
+            toggleAll.doClick(0);
             ((JCheckBox) ((List<?>) field(page, "choices")).get(0)).doClick(0);
+            assertEquals("전체 선택", toggleAll.getText());
             assertEquals("수강 시작", button("startButton").getText());
             button("startButton").doClick(0);
         });

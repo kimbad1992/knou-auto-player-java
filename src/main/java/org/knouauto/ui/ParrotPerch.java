@@ -1,7 +1,6 @@
 package org.knouauto.ui;
 
 import com.formdev.flatlaf.util.Animator;
-import com.formdev.flatlaf.util.UIScale;
 
 import javax.imageio.ImageIO;
 import javax.swing.JComponent;
@@ -19,6 +18,7 @@ import java.awt.RenderingHints;
 import java.awt.event.HierarchyBoundsAdapter;
 import java.awt.event.HierarchyBoundsListener;
 import java.awt.event.HierarchyEvent;
+import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.ConvolveOp;
 import java.awt.image.Kernel;
@@ -29,47 +29,43 @@ import java.util.function.IntSupplier;
 /**
  * 화면을 담고, 카드 뒤에서 내다보는 앵무새를 그린다. 이 앱에서 꾸밈은 이것 하나다.
  * <p>
- * 입체감은 효과가 아니라 앞뒤로 낸다: 머리는 카드 뒤에, 부리 끝만 카드 앞에 그려 카드를 물고 있는 것처럼 보인다.
- * 그늘은 카드와 닿는 곳에만 옅게 둔다. (카드 자체에는 그림자를 두지 않는다)
- * 그림 두 장(parrot.png, parrot-beak.png)은 icon.png의 흰 테두리를 벗기고 왼쪽을 보게 뒤집은 머리와, 거기서 부리만 오려낸 것이다.
+ * 머리와 어깨는 카드 뒤에, 부리 끝과 그늘만 카드 앞에 놓는다.
+ * 한 장의 사진에서 두 면을 만들어 고개를 숙일 때도 경계가 어긋나지 않게 한다.
  */
 public final class ParrotPerch extends JPanel {
 
     /** 앵무새의 자세 */
     public enum Pose {
-        HIDDEN(0, false),
+        HIDDEN(0),
         /** 눈만 내민다 */
-        PEEK(34, false),
+        PEEK(39),
         /** 올라와 부리로 카드를 문다 */
-        HOLD(73, true),
+        HOLD(71),
         /** 고개를 든다. 부리 끝까지 카드 위로 나온다 */
-        UP(86, true);
+        UP(83);
 
         /** 카드 위로 올라온 높이 */
         final int rise;
-        final boolean beakInFront;
 
-        Pose(int rise, boolean beakInFront) {
+        Pose(int rise) {
             this.rise = rise;
-            this.beakInFront = beakInFront;
         }
     }
 
-    private static final int HEIGHT = 92;
+    // 제목 위 여백과 같은 논리 픽셀로 배치한다. 실제 화면 배율은 그림을 준비할 때만 적용한다.
+    private static final int WIDTH = 128;
     /** 카드 오른쪽 끝에서 띄우는 거리 */
-    private static final int INSET = 22;
+    private static final int INSET = 16;
     /** 글과 이보다 가까워지면 앵무새를 숨긴다 */
     private static final int TEXT_GAP = 10;
-    /** 부리 끝까지 카드 위로 나오는 높이. 여기까지 올라와야 부리를 카드 앞으로 걸칠 수 있다 */
-    private static final int CLEAR_OF_CARD = 88;
+    /** 고개를 숙여도 남는 사진 왼쪽 투명 여백 */
+    private static final int CLEAR_LEFT = 8;
+    private static final double DIP = Math.toRadians(-6);
     private static final int CLIMB_MILLIS = 420;
     private static final int MOVE_MILLIS = 280;
-    private static final int SHADE_HEIGHT = 20;
-    private static final Color SHADE = new Color(14, 18, 26, 92);
     private static final int SHADOW_MARGIN = 8;
 
-    private static final BufferedImage HEAD = load("/parrot.png");
-    private static final BufferedImage BEAK = load("/parrot-beak.png");
+    private static final BufferedImage PHOTO = load("/parrot.png");
 
     // 카드가 스크롤되면 앵무새도 따라 움직인다. 앵무새는 스크롤 영역 밖까지 걸쳐 있으므로 전체를 다시 그린다
     private final HierarchyBoundsListener follow = new HierarchyBoundsAdapter() {
@@ -87,10 +83,10 @@ public final class ParrotPerch extends JPanel {
     private Animator animator;
 
     // 화면 배율에 맞춰 줄여 둔 그림
-    private double scale;
-    private BufferedImage head;
+    private BufferedImage body;
     private BufferedImage beak;
     private BufferedImage beakShadow;
+    private BufferedImage holding;
 
     public ParrotPerch(JComponent content) {
         super(new BorderLayout());
@@ -119,7 +115,8 @@ public final class ParrotPerch extends JPanel {
         if (this.card == card && this.pose == pose) {
             return;
         }
-        boolean moves = this.card == card && isShowing() && Animator.useAnimation();
+        boolean moves = this.card == card && pose != Pose.HIDDEN && this.pose != Pose.HIDDEN
+                && isShowing() && Animator.useAnimation();
         if (this.card != card) {
             if (this.card != null) {
                 this.card.removeHierarchyBoundsListener(follow);
@@ -129,8 +126,7 @@ public final class ParrotPerch extends JPanel {
         this.card = card;
         this.pose = pose;
         if (animator != null) {
-            animator.stop();
-            animator = null;
+            animator.cancel();
         }
         if (moves) {
             move(pose);
@@ -141,24 +137,40 @@ public final class ParrotPerch extends JPanel {
 
     private void settle(Pose target) {
         rise = target.rise;
-        beakInFront = target.beakInFront;
+        beakInFront = target == Pose.HOLD;
+        animator = null;
         repaint();
+    }
+
+    /** 다음 영상이 시작되면 카드를 문 채 고개만 살짝 들었다 놓는다. */
+    public void nod() {
+        if (pose != Pose.HOLD || animator != null || !isShowing() || !Animator.useAnimation() || parrotBounds() == null) {
+            return;
+        }
+        animator = new Animator(MOVE_MILLIS, t -> {
+            rise = Pose.HOLD.rise + 3 * (float) Math.sin(Math.PI * t);
+            repaintPerch();
+        }, () -> settle(Pose.HOLD));
+        animator.start();
     }
 
     private void move(Pose target) {
         float from = rise;
-        // 부리가 카드 뒤에 있으면 먼저 카드 위로 다 올라온 뒤에 내려오며 문다
-        boolean climbs = target.beakInFront && !beakInFront;
-        animator = new Animator(climbs ? CLIMB_MILLIS : MOVE_MILLIS, t -> {
-            if (!climbs) {
-                rise = from + (target.rise - from) * easeOut(t);
-            } else if (t < 0.6f) {
-                rise = from + (CLEAR_OF_CARD - from) * easeOut(t / 0.6f);
+        // 카드를 물 때도 놓을 때도 부리 끝이 윗변을 넘은 뒤에 앞뒤를 바꾼다.
+        boolean grip = target == Pose.HOLD;
+        boolean crosses = target != Pose.UP && from < Pose.UP.rise && grip != beakInFront;
+        float peak = crosses ? (grip ? 0.6f : 0.4f) : 0;
+        animator = new Animator(crosses ? CLIMB_MILLIS : MOVE_MILLIS, t -> {
+            if (t < peak) {
+                rise = from + (Pose.UP.rise - from) * easeOut(t / peak);
             } else {
-                beakInFront = true;
-                rise = CLEAR_OF_CARD + (target.rise - CLEAR_OF_CARD) * easeOut((t - 0.6f) / 0.4f);
+                if (target != Pose.UP) {
+                    beakInFront = grip;
+                }
+                float start = crosses ? Pose.UP.rise : from;
+                rise = start + (target.rise - start) * easeOut((t - peak) / (1 - peak));
             }
-            repaint();
+            repaintPerch();
         }, () -> settle(target));
         animator.start();
     }
@@ -167,11 +179,17 @@ public final class ParrotPerch extends JPanel {
         return 1 - (1 - t) * (1 - t) * (1 - t);
     }
 
+    // 자세가 바뀌는 동안에는 머리부터 카드 위 부리 그림자까지의 영역만 갱신한다.
+    private void repaintPerch() {
+        Point right = SwingUtilities.convertPoint(card, card.getWidth(), 0, this);
+        int above = Pose.UP.rise;
+        repaint(right.x - WIDTH - INSET, right.y - above, WIDTH, above + 24);
+    }
+
     @Override
     public void removeNotify() {
         if (animator != null) {
-            animator.stop();
-            animator = null;
+            animator.cancel();
             settle(pose);
         }
         super.removeNotify();
@@ -181,78 +199,108 @@ public final class ParrotPerch extends JPanel {
 
     /** 지금 앵무새가 보일 자리. 보이지 않으면 null */
     Rectangle parrotBounds() {
-        if (HEAD == null || BEAK == null || card == null || rise <= 0) {
+        if (PHOTO == null || card == null || rise <= 0) {
             return null;
         }
         Point corner = SwingUtilities.convertPoint(card, 0, 0, this);
-        int height = UIScale.scale(HEIGHT);
-        int width = Math.round(height * HEAD.getWidth() / (float) HEAD.getHeight());
-        int left = card.getWidth() - UIScale.scale(INSET) - width;
-        // 글과 겹치거나, 스크롤되어 카드 윗변이 보이지 않으면 숨는다
-        if (left < textRight.getAsInt() + UIScale.scale(TEXT_GAP) || card.getVisibleRect().y > 0) {
+        int height = Math.round(WIDTH * PHOTO.getHeight() / (float) PHOTO.getWidth());
+        int left = card.getWidth() - INSET - WIDTH;
+        int top = corner.y - Math.round(rise);
+        // 글과 겹치거나, 스크롤로 머리나 카드 윗변이 잘리면 숨는다.
+        if (top < 0 || left + CLEAR_LEFT < textRight.getAsInt() + TEXT_GAP || card.getVisibleRect().y > 0) {
             return null;
         }
-        return new Rectangle(corner.x + left, corner.y - Math.round(UIScale.scale(rise)), width, height);
+        return new Rectangle(corner.x + left, top, WIDTH, height);
     }
 
     @Override
     protected void paintChildren(Graphics graphics) {
+        super.paintChildren(graphics);
         Rectangle bird = parrotBounds();
-        if (bird == null) {
-            super.paintChildren(graphics);
+        if (bird == null || !graphics.hitClip(bird.x, bird.y, bird.width, bird.height)) {
             return;
         }
-        int edge = SwingUtilities.convertPoint(card, 0, 0, this).y;
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            if (getComponent(0) instanceof FadingPages pages && pages.opacity() < 1f) {
+                g.setComposite(AlphaComposite.SrcOver.derive(pages.opacity()));
+            }
             prepare(Math.max(1, g.getTransform().getScaleX()), bird);
-
-            Graphics2D behind = (Graphics2D) g.create();
-            behind.clipRect(0, 0, getWidth(), edge);
-            behind.drawImage(shaded(bird, edge - bird.y), bird.x, bird.y, bird.width, bird.height, null);
-            behind.dispose();
-
-            super.paintChildren(graphics);
-
-            if (beakInFront) {
-                Graphics2D onCard = (Graphics2D) g.create();
-                onCard.clipRect(0, edge, getWidth(), getHeight() - edge);
-                int margin = UIScale.scale(SHADOW_MARGIN);
-                onCard.drawImage(beakShadow, bird.x - margin + UIScale.scale(1), bird.y - margin + UIScale.scale(2),
-                        bird.width + margin * 2, bird.height + margin * 2, null);
-                onCard.dispose();
-                // 부리는 카드 위쪽까지 통째로 다시 그린다. 앞에 있는 부리에는 머리의 그늘이 지지 않고, 카드 윗변에서 끊겨 보이지 않는다
-                g.drawImage(beak, bird.x, bird.y, bird.width, bird.height, null);
+            g.translate(bird.x, bird.y);
+            if (beakInFront && rise == Pose.HOLD.rise) {
+                // 수강 중에는 자세가 그대로이므로 고개를 기울이고 부리까지 합친 결과를 재사용한다.
+                if (holding == null) {
+                    holding = new BufferedImage(body.getWidth(), body.getHeight(), BufferedImage.TYPE_INT_ARGB_PRE);
+                    Graphics2D layer = holding.createGraphics();
+                    layer.scale(holding.getWidth() / (double) bird.width, holding.getHeight() / (double) bird.height);
+                    drawPose(layer, bird.width, bird.height);
+                    layer.dispose();
+                }
+                g.drawImage(holding, 0, 0, bird.width, bird.height, null);
+            } else {
+                drawPose(g, bird.width, bird.height);
             }
         } finally {
             g.dispose();
         }
     }
 
+    private void drawPose(Graphics2D g, int width, int height) {
+        // 목을 중심으로 사진 전체를 함께 기울인다. 카드의 수평선은 고정한다.
+        int edge = Math.round(rise);
+        double angle = beakInFront ? DIP * (Pose.UP.rise - rise) / (Pose.UP.rise - Pose.HOLD.rise) : 0;
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        Graphics2D behind = (Graphics2D) g.create();
+        behind.clipRect(0, 0, width, edge);
+        behind.rotate(angle, width / 2.0, height / 2.0);
+        behind.drawImage(body, 0, 0, width, height, null);
+        behind.dispose();
+
+        if (beakInFront) {
+            g.clipRect(0, edge, width, height - edge);
+            g.rotate(angle, width / 2.0, height / 2.0);
+            int margin = SHADOW_MARGIN;
+            g.drawImage(beakShadow, -margin + 1, -margin + 2,
+                    width + margin * 2, height + margin * 2, null);
+            g.drawImage(beak, 0, 0, width, height, null);
+        }
+    }
+
     private void prepare(double scale, Rectangle bird) {
         int width = (int) Math.round(bird.width * scale);
         int height = (int) Math.round(bird.height * scale);
-        if (head != null && this.scale == scale && head.getWidth() == width && head.getHeight() == height) {
+        if (body != null && body.getWidth() == width && body.getHeight() == height) {
             return;
         }
-        this.scale = scale;
-        head = scaled(HEAD, width, height);
-        beak = scaled(BEAK, width, height);
-        beakShadow = shadow(beak, (int) Math.round(UIScale.scale(SHADOW_MARGIN) * scale));
+        body = scaled(PHOTO, width, height);
+        holding = null;
+        beak = cutBeak(body);
+        beakShadow = shadow(beak, (int) Math.round(SHADOW_MARGIN * scale));
+        // 어깨로 갈수록 바탕에 살짝 스며들게 한다.
+        Graphics2D g = body.createGraphics();
+        g.setComposite(AlphaComposite.DstIn);
+        g.setPaint(new GradientPaint(width * .55f, 0, Color.WHITE, width, 0, new Color(255, 255, 255, 166)));
+        g.fillRect(0, 0, width, height);
+        g.dispose();
     }
 
-    // 카드에 가까울수록 살짝 어두워지는 머리. 뒤에 있다는 것이 드러난다
-    private BufferedImage shaded(Rectangle bird, int visible) {
-        BufferedImage image = new BufferedImage(head.getWidth(), head.getHeight(), BufferedImage.TYPE_INT_ARGB_PRE);
+    // parrot.png 원본(384×358)에서 가슴과 맞닿는 부리 안쪽 곡선만 따면 바깥 윤곽은 사진의 투명도가 맡는다.
+    private static BufferedImage cutBeak(BufferedImage body) {
+        Path2D tip = new Path2D.Double();
+        tip.moveTo(0, 160);
+        tip.lineTo(119, 160);
+        tip.curveTo(120, 199, 94, 188, 119, 235);
+        tip.lineTo(0, 235);
+        tip.closePath();
+
+        BufferedImage image = new BufferedImage(body.getWidth(), body.getHeight(), BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = image.createGraphics();
         try {
-            g.drawImage(head, 0, 0, null);
-            g.scale(scale, scale);
-            g.setComposite(AlphaComposite.SrcAtop);
-            int depth = UIScale.scale(SHADE_HEIGHT);
-            g.setPaint(new GradientPaint(0, visible - depth, new Color(SHADE.getRGB() & 0xFFFFFF, true), 0, visible, SHADE));
-            g.fillRect(0, visible - depth, bird.width, depth);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.scale(body.getWidth() / 384.0, body.getHeight() / 358.0);
+            g.fill(tip);
+            g.setComposite(AlphaComposite.SrcIn);
+            g.drawImage(body, 0, 0, 384, 358, null);
         } finally {
             g.dispose();
         }

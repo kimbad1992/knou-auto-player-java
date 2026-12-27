@@ -461,7 +461,7 @@ public class AutoPlayer {
             }
 
             if (lectureList.size() > 1) {
-                log.info("볼 영상 총 " + notWatchedVideoCount + "개");
+                log.info("남은 영상 총 " + notWatchedVideoCount + "개");
             }
         } catch (Exception e) {
             if (!isStopping()) {

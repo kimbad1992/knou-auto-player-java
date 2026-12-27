@@ -47,7 +47,7 @@ public record RunResult(String headline, String detail, Kind kind, String cause)
     /** 고른 과목의 영상을 끝까지 다룬 경우. 빠짐없이 봤을 때만 모두 시청했다고 한다. */
     public static RunResult finished(Counts counts, String duration) {
         if (counts.total() == 0) {
-            return new RunResult("볼 영상이 없어 종료했습니다", "", Kind.PARTIAL);
+            return new RunResult("시청할 영상이 없어 종료했습니다", "", Kind.PARTIAL);
         }
         String watched = (counts.watched() == counts.total() ? "" : counts.total() + "개 중 ") + counts.watched() + "개 시청";
         // 제목에서 말한 것은 되풀이하지 않는다
